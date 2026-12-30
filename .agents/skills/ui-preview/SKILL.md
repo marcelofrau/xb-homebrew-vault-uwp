@@ -36,6 +36,7 @@ Scenes (`tools/ui-preview/main.cpp`, `scenes`):
 | `10-install-usb.png` | Settings > Install from USB / file (package list page) |
 | `11-installed-details.png` | Installed, Down, Menu (details page inside the blade) |
 | `12-installed-confirm-uninstall.png` | Installed, Y (inline uninstall confirmation) |
+| `13-blade-slide-midway.png` | RB, captured 9 frames in (mid-animation) |
 
 Check the scene scripts when blade order changes: LB/RB are clamped (no wrap).
 
@@ -48,5 +49,6 @@ and `docs/images/`. When the maintainer approves a look, copy the shots to
 ## Add a scene
 
 Append `{"NN-name.png", {A::NextBlade, A::Down, ...}}` to `scenes`. Each action
-fires on its own frame and the UI then settles for 45 frames. To show a new
+fires on its own frame, then the UI settles for `settle` frames (default 100, so
+animations finish; use a small value to capture mid-animation). To show a new
 state (for example an error), extend `MakeSnapshot`.

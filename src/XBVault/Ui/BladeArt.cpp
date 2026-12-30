@@ -201,7 +201,47 @@ void RadialCircle(ImDrawList* dl, ImVec2 c, float r, ImU32 inner, ImU32 outer, I
     }
 }
 
+double g_now = 0.0;
+double g_pressedAt[16] = {};  // indexed by PressSlot
+
+int PressSlot(const char* g) {
+    if (!g || !*g) return -1;
+    if (!g[1]) {
+        switch (g[0]) { case 'A': return 0; case 'B': return 1; case 'X': return 2; case 'Y': return 3; default: return -1; }
+    }
+    const std::string_view s(g);
+    if (s == "LB") return 4;
+    if (s == "RB") return 5;
+    if (s == "LT") return 6;
+    if (s == "RT") return 7;
+    if (s == "Menu") return 8;
+    if (s == "View") return 9;
+    return -1;
+}
+
+float PressFlashSlot(int slot) {
+    if (slot < 0 || g_pressedAt[slot] <= 0.0) return 0.0f;
+    const float t = static_cast<float>((g_now - g_pressedAt[slot]) / 0.22);
+    return t >= 1.0f ? 0.0f : 1.0f - t;
+}
+
+float PressFlash(char button) {
+    const char s[2] = {button, 0};
+    return PressFlashSlot(PressSlot(s));
+}
+float PressFlash(const char* chip) { return PressFlashSlot(PressSlot(chip)); }
+
 }  // namespace
+
+void NotePresses(const input::Actions& in, double now) {
+    using input::Action;
+    g_now = now;
+    const std::pair<Action, int> map[] = {{Action::Accept, 0}, {Action::Back, 1}, {Action::Secondary, 2}, {Action::Search, 3},
+                                          {Action::PrevBlade, 4}, {Action::NextBlade, 5}, {Action::PrevTab, 6},
+                                          {Action::NextTab, 7}, {Action::Menu, 8}, {Action::View, 9}};
+    for (const auto& [a, slot] : map)
+        if (in.Has(a)) g_pressedAt[slot] = now;
+}
 
 // ---------------------------------------------------------------- public
 
@@ -258,97 +298,71 @@ void Draw(ImDrawList* dl, float slotX, float y0, float y1, bool mirrored, const 
 }
 
 void Page(ImDrawList* dl, const draw::Rect& r, const Palette& p) {
-    // linear-gradient(110deg, color, mid 17%, mid 82%, color) - horizontal bands.
-    const float x0 = r.min.x, w = r.W();
-    const float cuts[] = {0.0f, 0.17f, 0.82f, 1.0f};
-    const ImU32 cols[] = {p.color, p.mid, p.mid, p.color};
-    for (int i = 0; i < 3; ++i)
-        dl->AddRectFilledMultiColor(ImVec2(x0 + w * cuts[i], r.min.y), ImVec2(x0 + w * cuts[i + 1], r.max.y), cols[i], cols[i + 1],
-                                    cols[i + 1], cols[i]);
-    // radial-gradient(ellipse at 48% 69%, light 0%, transparent 68%)
-    const ImVec2 c(x0 + w * 0.48f, r.min.y + r.H() * 0.69f);
-    constexpr int kLayers = 18;
-    for (int i = 0; i < kLayers; ++i) {
-        const float t = static_cast<float>(i) / (kLayers - 1);
-        const float k = 0.68f * (1.0f - t) + 0.04f;
-        const ImU32 col = (p.light & ~IM_COL32_A_MASK) | (static_cast<ImU32>(16 + 10 * t) << IM_COL32_A_SHIFT);
-        dl->AddEllipseFilled(c, ImVec2(w * k, r.H() * k), col, 0.0f, 64);
-    }
-    // inset 10px 0 16px -12px #000, inset -8px 0 13px -10px #000
-    dl->AddRectFilledMultiColor(r.min, ImVec2(r.min.x + 18.0f, r.max.y), IM_COL32(0, 0, 0, 90), IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 90));
-    dl->AddRectFilledMultiColor(ImVec2(r.max.x - 14.0f, r.min.y), r.max, IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 80),
-                                IM_COL32(0, 0, 0, 80), IM_COL32(0, 0, 0, 0));
+    // Modern flat page (only the blades follow the reference): a soft vertical
+    // gradient from the palette's mid tone to a slightly deeper one.
+    const ImU32 top = Lerp(p.mid, p.light, 0.18f) | IM_COL32_A_MASK;
+    const ImU32 bottom = Lerp(p.mid, p.color, 0.45f) | IM_COL32_A_MASK;
+    dl->AddRectFilledMultiColor(r.min, r.max, top, top, bottom, bottom);
+    // Thin shade where the page meets the blades, so they read as in front.
+    dl->AddRectFilledMultiColor(r.min, ImVec2(r.min.x + 14.0f, r.max.y), IM_COL32(0, 0, 0, 60), IM_COL32(0, 0, 0, 0),
+                                IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 60));
+    dl->AddRectFilledMultiColor(ImVec2(r.max.x - 12.0f, r.min.y), r.max, IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 50),
+                                IM_COL32(0, 0, 0, 50), IM_COL32(0, 0, 0, 0));
 }
 
 void TopBar(ImDrawList* dl, const draw::Rect& r, const Palette& p) {
-    // linear-gradient(105deg, dark b8, color 38%, color c9); radius 0 0 28 28 / 22; inset 0 -2px 4px #00000035
-    const ImU32 a = (p.dark & ~IM_COL32_A_MASK) | (0xF0u << IM_COL32_A_SHIFT);
-    const ImU32 b = (p.color & ~IM_COL32_A_MASK) | (0xFFu << IM_COL32_A_SHIFT);
-    const ImU32 c = (p.color & ~IM_COL32_A_MASK) | (0xF0u << IM_COL32_A_SHIFT);
-    dl->AddRectFilled(r.min, r.max, c, 26.0f, ImDrawFlags_RoundBottom);
-    const float split = r.min.x + r.W() * 0.38f;
-    dl->AddRectFilledMultiColor(ImVec2(r.min.x, r.min.y), ImVec2(split, r.max.y - 26.0f), a, b, b, a);
-    dl->AddRectFilledMultiColor(ImVec2(r.min.x + 26.0f, r.max.y - 26.0f), ImVec2(split, r.max.y), a, b, b, a);
-    dl->AddRectFilledMultiColor(ImVec2(r.min.x, r.max.y - 6.0f), ImVec2(r.max.x, r.max.y), IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0x35), IM_COL32(0, 0, 0, 0x35));
-    dl->AddLine(ImVec2(r.min.x + 26.0f, r.max.y + 1.0f), ImVec2(r.max.x - 26.0f, r.max.y + 1.0f), IM_COL32(255, 255, 255, 0x2b), 2.0f);
+    // Same as the desktop app's title bar: flat horizontal gradient #447F3E -> #9ACA3C
+    // (xb-homebrew-vault XBVault/Assets/Themes/BladesTheme.axaml:58-61), square ends.
+    (void)p;
+    const ImU32 a = Hex(0x447F3E), b = Hex(0x9ACA3C);
+    dl->AddRectFilledMultiColor(r.min, r.max, a, b, b, a);
+    dl->AddLine(ImVec2(r.min.x, r.max.y - 0.5f), ImVec2(r.max.x, r.max.y - 0.5f), IM_COL32(0, 0, 0, 70), 1.0f);
 }
 
 void BottomBar(ImDrawList* dl, const draw::Rect& r, const Palette& p) {
-    // linear-gradient(110deg, color aa, mid 99 50%, color cc); radius 35 35 0 0 / 21; border-top 1px #ffffff50
-    const ImU32 a = (p.color & ~IM_COL32_A_MASK) | (0xF2u << IM_COL32_A_SHIFT);
-    const ImU32 m = Lerp(p.color, p.mid, 0.55f) | IM_COL32_A_MASK;
-    dl->AddRectFilled(r.min, r.max, a, 30.0f, ImDrawFlags_RoundTop);
-    const float mid = r.min.x + r.W() * 0.5f;
-    dl->AddRectFilledMultiColor(ImVec2(r.min.x + 30.0f, r.min.y), ImVec2(mid, r.max.y), a, m, m, a);
-    dl->AddRectFilledMultiColor(ImVec2(mid, r.min.y), ImVec2(r.max.x - 30.0f, r.max.y), m, a, a, m);
-    dl->AddLine(ImVec2(r.min.x + 30.0f, r.min.y + 0.5f), ImVec2(r.max.x - 30.0f, r.min.y + 0.5f), IM_COL32(255, 255, 255, 0x50), 1.0f);
-    dl->AddRectFilledMultiColor(ImVec2(r.min.x + 30.0f, r.min.y - 6.0f), ImVec2(r.max.x - 30.0f, r.min.y), IM_COL32(0, 0, 0, 0),
-                                IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0x2b), IM_COL32(0, 0, 0, 0x2b));
+    // Flat status bar like the desktop app's (BladesTheme BladesBg #0D1117), with a
+    // 2 px line in the active blade's color.
+    dl->AddRectFilled(r.min, r.max, Hex(0x0D1117, 245));
+    dl->AddRectFilled(r.min, ImVec2(r.max.x, r.min.y + 2.0f), p.color);
 }
 
 void Selection(ImDrawList* dl, const draw::Rect& r, float rounding) {
-    // background: linear-gradient(100deg, #ffffff90, #ffffff35 60%, #ffffff08)
-    // box-shadow: inset 0 1px 1px #ffffffd9, 0 0 0 1px #ffffff70, 0 2px 5px #00000040
-    dl->AddRectFilled(ImVec2(r.min.x, r.min.y + 2.0f), ImVec2(r.max.x, r.max.y + 4.0f), IM_COL32(0, 0, 0, 0x30), rounding);
-    const float split = r.min.x + r.W() * 0.6f;
-    dl->PushClipRect(r.min, r.max, true);
-    dl->AddRectFilledMultiColor(r.min, ImVec2(split, r.max.y), IM_COL32(255, 255, 255, 0x90), IM_COL32(255, 255, 255, 0x35),
-                                IM_COL32(255, 255, 255, 0x35), IM_COL32(255, 255, 255, 0x90));
-    dl->AddRectFilledMultiColor(ImVec2(split, r.min.y), r.max, IM_COL32(255, 255, 255, 0x35), IM_COL32(255, 255, 255, 0x08),
-                                IM_COL32(255, 255, 255, 0x08), IM_COL32(255, 255, 255, 0x35));
-    dl->PopClipRect();
-    dl->AddRect(r.min, r.max, IM_COL32(255, 255, 255, 0x70), rounding, 1.5f);
-    dl->AddLine(ImVec2(r.min.x + rounding, r.min.y + 1.5f), ImVec2(r.max.x - rounding, r.min.y + 1.5f), IM_COL32(255, 255, 255, 0xD9), 1.5f);
+    // Flat focus: light fill + crisp white outline (no gloss, no glow).
+    dl->AddRectFilled(r.min, r.max, IM_COL32(255, 255, 255, 0x30), rounding);
+    dl->AddRect(r.min, r.max, IM_COL32(255, 255, 255, 0xE6), rounding, 3.0f);
 }
 
 float FaceButton(ImDrawList* dl, ImFont* font, ImVec2 pos, float size, char button, float alpha) {
-    // radial-gradient(circle at 36% 23%, light, dark 80%) + 1px #30413055 border, text #20321e
-    ImU32 light = Hex(0xdcf7a0), dark = Hex(0x4c991f);  // A
-    if (button == 'B') { light = Hex(0xffb1a0); dark = Hex(0xb93824); }
-    if (button == 'X') { light = Hex(0xb4e9ff); dark = Hex(0x2369b9); }
-    if (button == 'Y') { light = Hex(0xfff4b3); dark = Hex(0xcda424); }
+    // Flat disc in the button's color, a faint top highlight and a thin darker rim.
+    ImU32 base = Hex(0x5CB82E), letter = IM_COL32(255, 255, 255, 255);  // A
+    if (button == 'B') base = Hex(0xE04A3A);
+    if (button == 'X') base = Hex(0x3B7FDB);
+    if (button == 'Y') { base = Hex(0xE9B92A); letter = Hex(0x2A2108); }
     const int a = static_cast<int>(255 * alpha);
-    auto withA = [&](ImU32 c) { return (c & ~IM_COL32_A_MASK) | (static_cast<ImU32>(a) << IM_COL32_A_SHIFT); };
-    const float r = size * 0.5f;
-    const ImVec2 c(pos.x + r, pos.y + r);
-    dl->AddCircleFilled(ImVec2(c.x, c.y + 2.0f), r, IM_COL32(0, 0, 0, static_cast<int>(0x60 * alpha)));
-    RadialCircle(dl, c, r, withA(light), withA(dark), ImVec2(-r * 0.28f, -r * 0.54f));
-    dl->AddCircle(c, r, IM_COL32(0x30, 0x41, 0x30, static_cast<int>(0x55 * alpha)), 32, 1.0f);
+    auto withA = [&](ImU32 c, int al) { return (c & ~IM_COL32_A_MASK) | (static_cast<ImU32>(al) << IM_COL32_A_SHIFT); };
+    const float flash = PressFlash(button);
+    const float r = size * 0.5f * (1.0f + 0.14f * flash);
+    const ImVec2 c(pos.x + size * 0.5f, pos.y + size * 0.5f);
+    if (flash > 0.0f) dl->AddCircleFilled(c, r + 6.0f * flash, withA(base, static_cast<int>(90 * flash * alpha)), 40);
+    dl->AddCircleFilled(c, r, withA(base, a), 40);
+    dl->PathArcTo(c, r - 1.0f, 3.1415926f * 1.08f, 3.1415926f * 1.92f, 24);  // top highlight arc
+    dl->PathStroke(IM_COL32(255, 255, 255, static_cast<int>(70 * alpha)), 2.0f, ImDrawFlags_None);
+    dl->AddCircle(c, r, IM_COL32(0, 0, 0, static_cast<int>(60 * alpha)), 40, 1.0f);
     const char txt[2] = {button, 0};
-    const float fs = size * 0.62f;
+    const float fs = size * 0.58f;
     const ImVec2 ts = draw::Measure(font, fs, txt);
-    Text(dl, font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f + 1.0f), IM_COL32(255, 255, 255, static_cast<int>(0x70 * alpha)), txt);
-    Text(dl, font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), withA(Hex(0x20321e)), txt);
+    Text(dl, font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), withA(letter, a), txt);
     return size;
 }
 
 float Chip(ImDrawList* dl, ImFont* font, float fontSize, ImVec2 pos, const char* text, ImU32 textCol) {
+    // Flat key-cap: tinted fill in the text color, no shadow.
     const ImVec2 ts = draw::Measure(font, fontSize, text);
+    const float flash = PressFlash(text);
     const ImVec2 max(pos.x + ts.x + fontSize, pos.y + ts.y + fontSize * 0.3f);
-    dl->AddRect(pos, max, IM_COL32(255, 255, 255, 0x50), 6.0f, 1.0f);
-    Text(dl, font, fontSize, ImVec2(pos.x + fontSize * 0.5f, pos.y + fontSize * 0.15f + 2.0f), IM_COL32(0, 0, 0, 0x70), text);
+    const ImU32 fill = (textCol & ~IM_COL32_A_MASK) | (static_cast<ImU32>(0x26 + 0x50 * flash) << IM_COL32_A_SHIFT);
+    dl->AddRectFilled(pos, max, fill, 6.0f);
+    dl->AddRect(pos, max, (textCol & ~IM_COL32_A_MASK) | (0x55u << IM_COL32_A_SHIFT), 6.0f, 1.0f);
     Text(dl, font, fontSize, ImVec2(pos.x + fontSize * 0.5f, pos.y + fontSize * 0.15f), textCol, text);
     return max.x - pos.x;
 }
@@ -372,9 +386,9 @@ float ActionButton(ImDrawList* dl, ImFont* glyphFont, ImFont* labelFont, float l
                    const char* label, ImU32 ink, bool primary, bool enabled) {
     const float w = ActionButtonWidth(glyphFont, labelFont, labelSize, glyph, label, primary);
     const float h = kGlyphSize + (primary ? 16.0f : 0.0f);
-    if (primary) {
-        const draw::Rect r{pos, ImVec2(pos.x + w, pos.y + h)};
-        Selection(dl, r, h * 0.5f);
+    if (primary) {  // flat pill behind the page's main action
+        dl->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), (ink & ~IM_COL32_A_MASK) | (0x22u << IM_COL32_A_SHIFT), h * 0.5f);
+        dl->AddRect(pos, ImVec2(pos.x + w, pos.y + h), (ink & ~IM_COL32_A_MASK) | (0x60u << IM_COL32_A_SHIFT), h * 0.5f, 1.5f);
     }
     const float pad = primary ? 14.0f : 0.0f;
     const ImVec2 g(pos.x + pad, pos.y + (h - kGlyphSize) * 0.5f);

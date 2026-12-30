@@ -23,6 +23,8 @@ const char* const kEn[] = {
     "Refresh catalog now", "Clear download cache", "Install from URL", "Install from USB / file", "coming soon",
     "Uninstall this app?", "Yes", "No", "Version", "Released", "First release", "Source", "Compatibility",
     "Contributors",
+    "Discover homebrew apps and emulators from Emulation Revival", "Homebrew installed on this console",
+    "Downloads and installs", "Install sources, updates and housekeeping", "The vault, its makers and its numbers",
 };
 
 static_assert(std::size(kEn) == static_cast<size_t>(S::Count), "kEn out of sync with enum S");

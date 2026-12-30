@@ -30,8 +30,12 @@ void RotatedText(ImDrawList* dl, ImFont* font, float size, ImVec2 center, ImU32 
 void ImageCover(ImDrawList* dl, ImTextureID tex, ImVec2 texSize, const Rect& r, float rounding,
                 ImDrawFlags flags = ImDrawFlags_RoundAll, ImU32 tint = IM_COL32_WHITE);
 
+// Letter-spaced text (the desktop brand uses LetterSpacing 2-3). Returns the width.
+float TrackedText(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text, float spacing);
+float TrackedWidth(ImFont* font, float size, const char* text, float spacing);
+
 // Image scaled to fit inside `r` (letterboxed, never cropped). Returns the rect used.
-Rect ImageContain(ImDrawList* dl, ImTextureID tex, ImVec2 texSize, const Rect& r);
+Rect ImageContain(ImDrawList* dl, ImTextureID tex, ImVec2 texSize, const Rect& r, ImU32 tint = IM_COL32_WHITE);
 
 // Placeholder art while an image loads or when decode fails: tinted panel + initials.
 void Placeholder(ImDrawList* dl, ImFont* font, const Rect& r, const std::string& title, float rounding,

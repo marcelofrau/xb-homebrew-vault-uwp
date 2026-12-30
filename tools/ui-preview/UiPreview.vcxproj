@@ -70,6 +70,7 @@
     <ClCompile Include="$(AppSrc)Platform\Zip.cpp" />
     <ClCompile Include="$(AppSrc)Services\Resolver.cpp" />
     <ClCompile Include="$(AppSrc)Services\Store.cpp" />
+    <ClCompile Include="$(AppSrc)Ui\Anim.cpp" />
     <ClCompile Include="$(AppSrc)Ui\BladeArt.cpp" />
     <ClCompile Include="$(AppSrc)Ui\Draw.cpp" />
     <ClCompile Include="$(AppSrc)Ui\Fonts.cpp" />

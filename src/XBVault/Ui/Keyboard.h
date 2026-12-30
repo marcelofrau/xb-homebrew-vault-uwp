@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Input/Gamepad.h"
+#include "Ui/Anim.h"
 #include "Ui/BladeArt.h"
 #include "Ui/Draw.h"
 #include "Ui/Fonts.h"
@@ -19,7 +20,7 @@ class Keyboard {
 public:
     enum class Result { None, Submitted, Cancelled };
 
-    void Open(const std::string& title, const std::string& initial = {});
+    void Open(const std::string& title, const std::string& initial = {});  // resets the highlight
     void Close() { m_open = false; }
     bool IsOpen() const { return m_open; }
     const std::string& Text() const { return m_text; }
@@ -38,6 +39,7 @@ private:
     std::string m_text;
     size_t m_cursor = 0;
     int m_row = 0, m_col = 0;
+    anim::Glide m_glide;  // key highlight glides between keys
 };
 
 }  // namespace xbv::ui

@@ -45,6 +45,7 @@ void Keyboard::Open(const std::string& title, const std::string& initial) {
     m_cursor = m_text.size();
     m_row = 1;
     m_col = 0;
+    m_glide.valid = false;
 }
 
 void Keyboard::Press(int row, int col) {
@@ -130,6 +131,7 @@ Keyboard::Result Keyboard::Frame(ImDrawList* dl, const Fonts& f, const input::Ac
     dl->PopClipRect();
 
     // Keys.
+    draw::Rect focusRect{};
     const float top = field.max.y + 24.0f, keyH = 70.0f, gap = 10.0f;
     for (size_t r = 0; r < rows.size(); ++r) {
         const auto& row = rows[r];
@@ -144,7 +146,7 @@ Keyboard::Result Keyboard::Frame(ImDrawList* dl, const Fonts& f, const input::Ac
             const bool focused = static_cast<int>(r) == m_row && static_cast<int>(c) == m_col;
             const bool special = row[c].size() > 1 && row[c][0] == '~';
             dl->AddRectFilled(k.min, k.max, special ? IM_COL32(0, 0, 0, 0x26) : IM_COL32(255, 255, 255, 0x30), 10.0f);
-            if (focused) blade::Selection(dl, k, 10.0f);
+            if (focused) focusRect = k;
             dl->AddRect(k.min, k.max, IM_COL32(0, 0, 0, 0x30), 10.0f, 1.5f);
             const std::string label = Label(row[c], m_shift);
             ImFont* kf = row[c].size() > 1 ? f.bodyBold : f.displayBold;
@@ -154,6 +156,11 @@ Keyboard::Result Keyboard::Frame(ImDrawList* dl, const Fonts& f, const input::Ac
             x += w + gap;
         }
     }
+
+    // One highlight gliding to the focused key.
+    m_glide.To(focusRect, 10.0f, ImGui::GetIO().DeltaTime, 26.0f);
+    dl->AddRectFilled(m_glide.r.min, m_glide.r.max, IM_COL32(255, 255, 255, 0x40), 10.0f);
+    dl->AddRect(m_glide.r.min, m_glide.r.max, IM_COL32(255, 255, 255, 0xEE), 10.0f, 3.0f);
 
     // Legend: the shortcut buttons, drawn here so the bottom bar doesn't repeat them.
     float lx = field.min.x;

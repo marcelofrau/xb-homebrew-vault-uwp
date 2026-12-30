@@ -83,5 +83,7 @@
     <ClCompile Include="Core\PackageIdentity.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="Platform\LocalFiles.cpp"><Filter>Platform</Filter></ClCompile>
     <ClCompile Include="Ui\Keyboard.cpp"><Filter>Ui</Filter></ClCompile>
+    <ClInclude Include="Ui\Anim.h"><Filter>Ui</Filter></ClInclude>
+    <ClCompile Include="Ui\Anim.cpp"><Filter>Ui</Filter></ClCompile>
   </ItemGroup>
 </Project>

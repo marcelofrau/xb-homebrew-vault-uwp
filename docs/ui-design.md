@@ -109,6 +109,33 @@ public 1.0, ask the author or redraw the paths (tracked in [roadmap.md](roadmap.
 
 ImGui 1.92+ builds glyphs on demand at any size, so there are no baked sizes.
 
+## Style and motion (maintainer, 2026-12-30)
+
+- **Only the blades follow the blades-dashboard reference.** Everything else is
+  modern and flat: square full-width bars, flat face-button discs (a faint top
+  highlight, no glow), flat key-cap chips, and a flat focus highlight (light fill
+  plus a 3 px white outline). The page uses a soft vertical gradient in the
+  blade palette.
+- **Top bar** (116 px) follows the desktop app: its title gradient `#447F3E -> #9ACA3C`
+  (`BladesTheme.axaml:58-61`), the sidebar brand "XB HOMEBREW" letter-spaced over
+  a big "VAULT" (`MainWindow.axaml:295-311`), then the section title in caps with
+  a subtitle, free space and gamepad state. Text is `#1A1A1A`.
+- **Bottom bar** is 62 px, flat `#0D1117` with a 2 px line in the blade color.
+  It sits partly outside the 54 px TV title-safe band; acceptable on modern TVs,
+  revisit if overscan bites.
+- **Motion** (`Ui/Anim.*`):
+  - blades slide with `cubic-bezier(.22,.68,.2,1)` over 420 ms, and the palette crossfades;
+  - pages enter with a fade and a 48 px slide over 380 ms (blade, tab or sub-page change);
+  - one focus highlight glides to the focused item;
+  - tiles lift 6 px and grow 4 % when focused;
+  - the tab pill glides; art fades in when loaded;
+  - glyph buttons pulse when their pad button is pressed;
+  - the toast slides in; progress bars ease; the update badge breathes.
+- **About** is a small demo scene (Winamp-style): a shaded water mesh with ripples
+  (A drops one) that displace the logo and wordmark, a spectrum visualizer,
+  rolling credits (app, catalog, libraries, fonts, catalog porters) and stat
+  cards that cascade in with counting numbers.
+
 ## Gamepad rules
 
 Maintainer rules (2026-12-30). Every new screen must follow them.

@@ -13,6 +13,7 @@
 #include "Ui/BladeArt.h"
 #include "Ui/Draw.h"
 #include "Ui/Fonts.h"
+#include "Ui/Anim.h"
 #include "Ui/Keyboard.h"
 
 #include <string>
@@ -47,7 +48,21 @@ private:
         // a glyph button (docs/ui-design.md#gamepad-rules).
         std::vector<Hint> hints;
         bool overlayOpen = false;  // kept for widgets; there are no modals any more
+        // Focused element this frame; the shell draws one highlight that glides to it.
+        draw::Rect focus{};
+        float focusRounding = 12.0f;
+        bool hasFocus = false;
+        float dt = 1.0f / 60.0f;
     };
+    void SetFocus(Ctx& c, const draw::Rect& r, float rounding) {
+        c.focus = r;
+        c.focusRounding = rounding;
+        c.hasFocus = true;
+    }
+    // 0..1 "hotness" per key, eased toward 1 while `on` (tile lift, etc.).
+    float Hot(int key, bool on, float dt);
+    // 0..1 fade-in for an image that just finished loading.
+    float ImageAlpha(const std::string& url, bool ready, double now);
 
     // --- shell parts (Shell.cpp)
     void DrawBackground(ImDrawList* dl, double time);
@@ -91,7 +106,24 @@ private:
     Fonts m_f;
 
     int m_blade = Browse;
-    float m_bladeAnim = 0.0f;  // eased blade index for the slide animation
+
+    // Motion
+    anim::Tween m_bladeTween;         // blade position (slides with the reference's 420 ms curve)
+    blade::Palette m_palFrom{}, m_palTo{};
+    anim::Tween m_palTween;           // 0..1 crossfade between blade palettes
+    anim::Tween m_pageTween;          // 0..1 page-enter (fade + slide)
+    float m_pageDir = 1.0f;
+    std::string m_pageKey;
+    anim::Glide m_focusGlide;
+    anim::Glide m_tabGlide;
+    std::unordered_map<int, float> m_hot;
+    std::unordered_map<std::string, double> m_imageReadyAt;
+    std::unordered_map<int, float> m_progressAnim;
+    double m_toastShownAt = 0.0;
+    std::vector<std::pair<ImVec2, double>> m_ripples;  // About page ripple emitters (pos, start)
+    double m_nextRipple = 0.0;
+    double m_now = 0.0;
+    bool m_animInit = false;
 
     // Browse > Featured tab
     int m_homeRow = 0;  // 0 = hero, 1 = recent row

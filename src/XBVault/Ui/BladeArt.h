@@ -12,6 +12,7 @@
 #pragma once
 
 #include "imgui.h"
+#include "Input/Gamepad.h"
 #include "Ui/Draw.h"
 
 namespace xbv::ui::blade {
@@ -56,7 +57,11 @@ float ActionButton(ImDrawList* dl, ImFont* glyphFont, ImFont* labelFont, float l
 float ActionButtonWidth(ImFont* glyphFont, ImFont* labelFont, float labelSize, const char* glyph, const char* label,
                         bool primary = false);
 
-// LB / RB style chip: 1 px #ffffff50 border, 6 px radius.
+// Records which pad buttons were pressed this frame, so the matching on-screen
+// glyphs/chips pulse briefly (press feedback). Call once per frame.
+void NotePresses(const input::Actions& in, double now);
+
+// Flat key-cap chip for LB / RB / LT / RT / Menu / View.
 float Chip(ImDrawList* dl, ImFont* font, float fontSize, ImVec2 pos, const char* text, ImU32 textCol);
 
 }  // namespace xbv::ui::blade

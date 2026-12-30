@@ -19,6 +19,7 @@ enum class S {
     UsbTitle, UsbScanning, UsbNone, Rescan, UrlTitle, KbShift, KbCursor, KbDone, KbCancel, KbBackspace,
     SetRefresh, SetClearCache, SetInstallUrl, SetInstallFile, ComingSoon,
     ConfirmUninstall, Yes, No, Version, Released, FirstRelease, Source, Compatibility, Contributors,
+    SubBrowse, SubInstalled, SubDownloads, SubSettings, SubAbout,
     Count
 };
 

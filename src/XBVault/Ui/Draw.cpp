@@ -39,6 +39,30 @@ float Paragraph(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col,
     return h;
 }
 
+float TrackedWidth(ImFont* font, float size, const char* text, float spacing) {
+    float w = 0.0f;
+    int n = 0;
+    for (const char* p = text; *p; ++n) {
+        const char* next = p + 1;
+        while (*next && (static_cast<unsigned char>(*next) & 0xC0) == 0x80) ++next;
+        w += font->CalcTextSizeA(size, FLT_MAX, 0.0f, p, next).x;
+        p = next;
+    }
+    return w + spacing * static_cast<float>((std::max)(0, n - 1));
+}
+
+float TrackedText(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text, float spacing) {
+    float x = pos.x;
+    for (const char* p = text; *p;) {
+        const char* next = p + 1;
+        while (*next && (static_cast<unsigned char>(*next) & 0xC0) == 0x80) ++next;
+        dl->AddText(font, size, ImVec2(x, pos.y), col, p, next);
+        x += font->CalcTextSizeA(size, FLT_MAX, 0.0f, p, next).x + spacing;
+        p = next;
+    }
+    return x - pos.x - spacing;
+}
+
 void RotatedText(ImDrawList* dl, ImFont* font, float size, ImVec2 center, ImU32 col, const char* text, float radians) {
     // AddText clips glyphs against the clip rect *before* we rotate them, so lay the
     // text out at a spot that is surely on screen, then rotate + move it into place.
@@ -72,13 +96,13 @@ void ImageCover(ImDrawList* dl, ImTextureID tex, ImVec2 texSize, const Rect& r, 
     dl->AddImageRounded(ImTextureRef(tex), r.min, r.max, uv0, uv1, tint, rounding, flags);
 }
 
-Rect ImageContain(ImDrawList* dl, ImTextureID tex, ImVec2 texSize, const Rect& r) {
+Rect ImageContain(ImDrawList* dl, ImTextureID tex, ImVec2 texSize, const Rect& r, ImU32 tint) {
     if (texSize.x <= 0 || texSize.y <= 0) return r;
     const float s = (std::min)(r.W() / texSize.x, r.H() / texSize.y);
     const ImVec2 sz(texSize.x * s, texSize.y * s);
     const ImVec2 c = r.Center();
     const Rect out{ImVec2(c.x - sz.x * 0.5f, c.y - sz.y * 0.5f), ImVec2(c.x + sz.x * 0.5f, c.y + sz.y * 0.5f)};
-    dl->AddImage(ImTextureRef(tex), out.min, out.max);
+    dl->AddImage(ImTextureRef(tex), out.min, out.max, ImVec2(0, 0), ImVec2(1, 1), tint);
     return out;
 }
 

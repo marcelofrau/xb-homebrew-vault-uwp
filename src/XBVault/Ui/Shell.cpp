@@ -36,6 +36,8 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
     c.in = &in;
     c.dl = ImGui::GetForegroundDrawList();
     c.time = time;
+    c.dt = ImGui::GetIO().DeltaTime;
+    blade::NotePresses(in, time);
 
     // Sub-pages only take input from the frame after they open, so the A press
     // that opens one is not also handled by it.
@@ -55,17 +57,62 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
         m_lastBlade = m_blade;
     }
     if (!m_armedUninstall.empty() && time > m_armedUntil) m_armedUninstall.clear();
+
+    // Blade slide + palette crossfade (also picks up jumps made by views last frame).
+    auto palOf = [](int b) {
+        const auto& p = th::kPal[b];
+        return blade::Palette{p[0], p[1], p[2], p[3], p[4]};
+    };
+    m_now = time;
+    if (!m_animInit) {
+        m_bladeTween.Snap(static_cast<float>(m_blade));
+        m_palFrom = m_palTo = m_pal = palOf(m_blade);
+        m_animInit = true;
+    }
+    if (m_bladeTween.to != static_cast<float>(m_blade)) {
+        m_palFrom = m_pal;
+        m_palTo = palOf(m_blade);
+        m_palTween.from = 0.0f;
+        m_palTween.to = 1.0f;
+        m_palTween.start = time;
+        m_bladeTween.Set(static_cast<float>(m_blade), time);
+    }
     {
-        const auto& p = th::kPal[m_blade];
-        m_pal = blade::Palette{p[0], p[1], p[2], p[3], p[4]};
+        const float t = m_palTween.start < 0.0 ? 1.0f : m_palTween.Progress(time);
+        auto mix = [&](ImU32 a, ImU32 b) {
+            auto ch = [&](int sh) {
+                const float x = static_cast<float>((a >> sh) & 0xFF), y = static_cast<float>((b >> sh) & 0xFF);
+                return static_cast<ImU32>(x + (y - x) * t + 0.5f) << sh;
+            };
+            return ch(IM_COL32_R_SHIFT) | ch(IM_COL32_G_SHIFT) | ch(IM_COL32_B_SHIFT) | IM_COL32_A_MASK;
+        };
+        m_pal = {mix(m_palFrom.color, m_palTo.color), mix(m_palFrom.light, m_palTo.light), mix(m_palFrom.mid, m_palTo.mid),
+                 mix(m_palFrom.dark, m_palTo.dark), mix(m_palFrom.ink, m_palTo.ink)};
+    }
+
+    // Page-enter animation whenever the visible page changes (blade, tab, sub-page).
+    {
+        const std::string key = std::to_string(m_blade) + "/" + (m_blade == Browse ? std::to_string(m_tab) : "") + "/" +
+                                std::to_string(m_detailsItem) + "/" + (m_keyboard.IsOpen() ? "k" : "") + (m_usbOpen ? "u" : "");
+        if (key != m_pageKey) {
+            const int oldBlade = m_pageKey.empty() ? m_blade : std::atoi(m_pageKey.c_str());
+            m_pageDir = m_blade < oldBlade ? -1.0f : 1.0f;
+            m_pageKey = key;
+            m_pageTween.duration = 0.38f;  // reference: panel-enter 380 ms ease-out
+            m_pageTween.ease = &anim::EaseOut;
+            m_pageTween.from = 0.0f;
+            m_pageTween.to = 1.0f;
+            m_pageTween.start = time;
+            m_focusGlide.valid = false;  // the highlight jumps with the new page
+        }
     }
 
     DrawBackground(c.dl, c.time);
     Rect content{};
     DrawBlades(c.dl, content);
     c.area = content;
-    DrawHeader(c, gamepadConnected);
 
+    const int contentStart = c.dl->VtxBuffer.Size;
     switch (m_blade) {
         case Browse: BrowseView(c); break;
         case Installed: InstalledView(c); break;
@@ -74,6 +121,18 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
         case About: AboutView(c); break;
         default: break;
     }
+    if (c.hasFocus) {  // one flat highlight that glides between focused items
+        m_focusGlide.To(c.focus, c.focusRounding, c.dt, 22.0f);
+        const Rect& g = m_focusGlide.r;
+        c.dl->AddRectFilled(g.min, g.max, IM_COL32(255, 255, 255, 0x1C), m_focusGlide.rounding);
+        c.dl->AddRect(g.min, g.max, IM_COL32(255, 255, 255, 0xEE), m_focusGlide.rounding, 3.0f);
+        c.dl->AddRect(ImVec2(g.min.x - 3, g.min.y - 3), ImVec2(g.max.x + 3, g.max.y + 3), IM_COL32(255, 255, 255, 0x40),
+                      m_focusGlide.rounding + 3.0f, 1.0f);
+    }
+    {
+        const float e = m_pageTween.Progress(time);
+        anim::Transform(c.dl, contentStart, ImVec2((1.0f - e) * 48.0f * m_pageDir, 0.0f), e);
+    }
     if (m_blade != m_lastBlade) {  // a view jumped to another blade (e.g. Install -> Downloads)
         m_detailsItem = -1;
         m_keyboard.Close();
@@ -81,8 +140,21 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
         m_lastBlade = m_blade;
     }
 
+    DrawHeader(c, gamepadConnected);
     DrawHints(c);
     DrawToast(c);
+}
+
+float Shell::Hot(int key, bool on, float dt) {
+    float& h = m_hot[key];
+    h = anim::Damp(h, on ? 1.0f : 0.0f, 14.0f, dt);
+    return h;
+}
+
+float Shell::ImageAlpha(const std::string& url, bool ready, double now) {
+    if (!ready) return 0.0f;
+    auto [it, inserted] = m_imageReadyAt.try_emplace(url, now);
+    return (std::min)(1.0f, static_cast<float>((now - it->second) / 0.35));
 }
 
 bool Shell::ArmOrConfirmUninstall(const std::string& fullName, double time) {
@@ -113,52 +185,74 @@ void Shell::DrawBackground(ImDrawList* dl, double time) {
 
 void Shell::DrawBlades(ImDrawList* dl, Rect& content) {
     // Layout and z-order from the reference: inactive blades are 90 px rails, the
-    // active slot takes the rest (its own rail + the page). Left of the active
-    // blade, outer rails sit under inner ones and the active blade is lowest; the
-    // right side is mirrored. The blades live between the two fixed bars.
-    const int active = m_blade;
-    const int rightCount = BladeCount - 1 - active;
+    // active slot takes the rest (its own rail + the page). The blade position is
+    // fractional while sliding: every rail and the page edges interpolate between
+    // the two integer layouts with the reference's 420 ms cubic-bezier(.22,.68,.2,1).
+    const float pos = (std::clamp)(m_bladeTween.Value(m_now), 0.0f,
+                                   static_cast<float>(BladeCount - 1));
+    const int k0 = static_cast<int>(std::floor(pos));
+    const int k1 = (std::min)(BladeCount - 1, k0 + 1);
+    const float f = pos - static_cast<float>(k0);
     const float R = blade::kRail;
-    const float y0 = th::kTopBarH - 30.0f, y1 = th::kHeight - th::kBottomBarH + 30.0f;  // tucked under the bars' round corners
+    const float y0 = th::kTopBarH - 2.0f, y1 = th::kHeight - th::kBottomBarH + 2.0f;
 
-    auto slotX = [&](int i) {
-        return i <= active ? th::kBladePad + i * R : th::kWidth - th::kBladePad - (BladeCount - i) * R;
+    auto slotAt = [&](int i, int k) {
+        return i <= k ? th::kBladePad + i * R : th::kWidth - th::kBladePad - (BladeCount - i) * R;
     };
-    const Rect page{ImVec2(slotX(active) + R, y0), ImVec2(th::kWidth - th::kBladePad - rightCount * R, y1)};
+    auto slotX = [&](int i) { return slotAt(i, k0) + (slotAt(i, k1) - slotAt(i, k0)) * f; };
+    auto mirrored = [&](int i) { return f < 0.5f ? i > k0 : i > k1; };
+    const float pageL0 = slotAt(k0, k0) + R, pageL1 = slotAt(k1, k1) + R;
+    const float pageR0 = th::kWidth - th::kBladePad - (BladeCount - 1 - k0) * R;
+    const float pageR1 = th::kWidth - th::kBladePad - (BladeCount - 1 - k1) * R;
+    const Rect page{ImVec2(pageL0 + (pageL1 - pageL0) * f, y0), ImVec2(pageR0 + (pageR1 - pageR0) * f, y1)};
     blade::Page(dl, page, m_pal);
 
-    blade::Draw(dl, slotX(active), y0, y1, false, &m_pal, m_f.body, th::kFontBladeLabel, T(kBladeNames[active]));
-    for (int i = 0; i < active; ++i)
-        blade::Draw(dl, slotX(i), y0, y1, false, nullptr, m_f.body, th::kFontBladeLabel, T(kBladeNames[i]));
-    for (int i = BladeCount - 1; i > active; --i)
-        blade::Draw(dl, slotX(i), y0, y1, true, nullptr, m_f.body, th::kFontBladeLabel, T(kBladeNames[i]));
+    // z-order: the active blade lowest, then outer -> inner on each side.
+    const int active = m_blade;
+    blade::Draw(dl, slotX(active), y0, y1, mirrored(active), &m_pal, m_f.body, th::kFontBladeLabel, T(kBladeNames[active]));
+    for (int i = 0; i < BladeCount; ++i)
+        if (i != active && !mirrored(i))
+            blade::Draw(dl, slotX(i), y0, y1, false, nullptr, m_f.body, th::kFontBladeLabel, T(kBladeNames[i]));
+    for (int i = BladeCount - 1; i >= 0; --i)
+        if (i != active && mirrored(i))
+            blade::Draw(dl, slotX(i), y0, y1, true, nullptr, m_f.body, th::kFontBladeLabel, T(kBladeNames[i]));
 
     // Content: inside the page, clear of the 17 px blade overlap, inside TV title-safe.
-    content.min = ImVec2((std::max)(page.min.x + blade::kOverflow + 30.0f, th::kSafeX), th::kTopBarH + 22.0f);
+    content.min = ImVec2((std::max)(page.min.x + blade::kOverflow + 30.0f, th::kSafeX), th::kTopBarH + 24.0f);
     content.max = ImVec2((std::min)(page.max.x - blade::kOverflow - 30.0f, th::kWidth - th::kSafeX),
-                         th::kHeight - th::kBottomBarH - 18.0f);
+                         th::kHeight - th::kBottomBarH - 20.0f);
 }
 
 void Shell::DrawHeader(Ctx& c, bool gamepadConnected) {
-    // Fixed full-width title bar in the reference header style, tinted per blade.
+    // Fixed full-width title bar, after the desktop app: its green title gradient and
+    // the sidebar brand ("XB HOMEBREW" letter-spaced over a big "VAULT", Oxanium Bold,
+    // MainWindow.axaml:295-311), then the page header (section title + subtitle).
     ImDrawList* dl = c.dl;
     blade::TopBar(dl, Rect{ImVec2(0, 0), ImVec2(th::kWidth, th::kTopBarH)}, m_pal);
+    const ImU32 ink = IM_COL32(0x1A, 0x1A, 0x1A, 255);  // desktop title-bar text #1A1A1A
+    const ImU32 inkSoft = IM_COL32(0x1A, 0x1A, 0x1A, 175);
+    const float y = th::kSafeY - 6.0f;
 
-    const float y = th::kSafeY - 8.0f;
-    auto shadowed = [&](ImFont* f, float size, ImVec2 p, ImU32 col, const char* t) {
-        dl->AddText(f, size, ImVec2(p.x + 1.0f, p.y + 2.0f), IM_COL32(0, 0, 0, 0x9c), t);  // text-shadow 1px 2px 2px #0000009c
-        dl->AddText(f, size, p, col, t);
-    };
-    draw::VaultDial(dl, ImVec2(th::kSafeX + 26.0f, y + 28.0f), 28.0f, IM_COL32(236, 240, 236, 255), m_pal.dark,
+    draw::VaultDial(dl, ImVec2(th::kSafeX + 28.0f, y + 32.0f), 30.0f, IM_COL32(0x1A, 0x1A, 0x1A, 255), IM_COL32(0xE8, 0xF5, 0xD0, 255),
                     static_cast<float>(c.time * 0.25));
-    float x = th::kSafeX + 70.0f;
-    shadowed(m_f.displayBold, 40.0f, ImVec2(x, y + 6.0f), OnBar(), "XB Homebrew Vault");
-    x += draw::Measure(m_f.displayBold, 40.0f, "XB Homebrew Vault").x + 26.0f;
-    shadowed(m_f.display, 40.0f, ImVec2(x, y + 6.0f), IM_COL32(255, 255, 255, 170), "/");
-    x += 34.0f;
-    shadowed(m_f.display, 40.0f, ImVec2(x, y + 6.0f), OnBar(), T(kBladeNames[m_blade]));
+    float x = th::kSafeX + 76.0f;
+    const float wTop = draw::TrackedText(dl, m_f.displayBold, 18.0f, ImVec2(x + 2.0f, y + 2.0f), inkSoft, "XB HOMEBREW", 3.0f);
+    const float wBig = draw::TrackedText(dl, m_f.displayBold, 40.0f, ImVec2(x, y + 20.0f), ink, "VAULT", 5.0f);
+    x += (std::max)(wTop, wBig) + 34.0f;
+    dl->AddRectFilled(ImVec2(x, y + 6.0f), ImVec2(x + 2.0f, y + 62.0f), IM_COL32(0x1A, 0x1A, 0x1A, 90));
+    x += 30.0f;
 
-    // Self-update badge next to the section title.
+    std::string title = T(kBladeNames[m_blade]);
+    for (char& ch : title) ch = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
+    const S subs[] = {S::SubBrowse, S::SubInstalled, S::SubDownloads, S::SubSettings, S::SubAbout};
+    // Section title slides/fades with the page.
+    const float e = m_pageTween.Progress(c.time);
+    const int titleStart = dl->VtxBuffer.Size;
+    const float tw = draw::TrackedText(dl, m_f.displayBold, 34.0f, ImVec2(x, y + 2.0f), ink, title.c_str(), 2.0f);
+    dl->AddText(m_f.display, 21.0f, ImVec2(x, y + 42.0f), inkSoft, T(subs[m_blade]));
+    anim::Transform(dl, titleStart, ImVec2((1.0f - e) * 24.0f * m_pageDir, 0.0f), e);
+
+    // Self-update badge after the title, gently breathing.
     {
         const auto st = c.snap->self.state;
         const char* badge = st == svc::SelfUpdate::State::Available        ? T(S::SelfAvailable)
@@ -166,11 +260,11 @@ void Shell::DrawHeader(Ctx& c, bool gamepadConnected) {
                             : st == svc::SelfUpdate::State::Installing     ? T(S::SelfInstalling)
                                                                            : nullptr;
         if (badge) {
-            x += draw::Measure(m_f.display, 40.0f, T(kBladeNames[m_blade])).x + 28.0f;
             std::string text = badge;
             if (st == svc::SelfUpdate::State::Available) text += "  v" + c.snap->self.latest;
-            draw::Pill(dl, m_f.displayBold, th::kFontSmall, ImVec2(x, y + 14.0f), IM_COL32(255, 255, 255, 0xD8), m_pal.dark,
-                       text.c_str());
+            const int a = static_cast<int>(200 + 55 * std::sin(c.time * 3.0));
+            draw::Pill(dl, m_f.displayBold, th::kFontSmall, ImVec2(x + tw + 24.0f, y + 2.0f), IM_COL32(0x1A, 0x1A, 0x1A, a),
+                       IM_COL32(0xE8, 0xF5, 0xD0, 255), text.c_str());
         }
     }
 
@@ -179,11 +273,11 @@ void Shell::DrawHeader(Ctx& c, bool gamepadConnected) {
     snprintf(line, sizeof(line), "%.1f GB %s", gb, T(S::Free));
     const float rx = th::kWidth - th::kSafeX;
     const ImVec2 ts = draw::Measure(m_f.mono, th::kFontBody, line);
-    shadowed(m_f.mono, th::kFontBody, ImVec2(rx - ts.x, y + 2.0f), OnBar(), line);
+    dl->AddText(m_f.mono, th::kFontBody, ImVec2(rx - ts.x, y + 4.0f), ink, line);
     const char* pad = gamepadConnected ? T(S::Gamepad) : T(S::NoGamepad);
     const ImVec2 ps = draw::Measure(m_f.displayBold, th::kFontSmall, pad);
-    dl->AddCircleFilled(ImVec2(rx - ps.x - 14.0f, y + 44.0f), 6.0f, gamepadConnected ? IM_COL32(0xdc, 0xf7, 0xa0, 255) : th::kWarning);
-    shadowed(m_f.displayBold, th::kFontSmall, ImVec2(rx - ps.x, y + 32.0f), OnBar(), pad);
+    dl->AddCircleFilled(ImVec2(rx - ps.x - 14.0f, y + 47.0f), 6.0f, gamepadConnected ? IM_COL32(0x1A, 0x5C, 0x12, 255) : th::kDanger);
+    dl->AddText(m_f.displayBold, th::kFontSmall, ImVec2(rx - ps.x, y + 35.0f), inkSoft, pad);
 
     const char* status = nullptr;
     switch (c.snap->catalogStatus) {
@@ -194,76 +288,71 @@ void Shell::DrawHeader(Ctx& c, bool gamepadConnected) {
     }
     if (status) {
         const ImVec2 ss = draw::Measure(m_f.bodyBold, th::kFontSmall, status);
-        shadowed(m_f.bodyBold, th::kFontSmall, ImVec2((th::kWidth - ss.x) * 0.5f, y + 36.0f), IM_COL32(255, 236, 170, 255), status);
+        dl->AddText(m_f.bodyBold, th::kFontSmall, ImVec2(rx - ss.x - ps.x - 60.0f, y + 35.0f), IM_COL32(0x6A, 0x1A, 0x0A, 255), status);
     }
 }
 
 void Shell::DrawHints(Ctx& c) {
-    // Fixed full-width button bar in the reference footer style:
-    // left = actions, centre = LB [dial] RB, right = blade position.
+    // Fixed, flat, full-width button bar (half height): hints left, LB/RB centre, blade dots right.
     ImDrawList* dl = c.dl;
     const float top = th::kHeight - th::kBottomBarH;
     blade::BottomBar(dl, Rect{ImVec2(0, top), ImVec2(th::kWidth, th::kHeight)}, m_pal);
-
-    const float y = th::kHeight - th::kSafeY - 44.0f;
+    const ImU32 fg = IM_COL32(0xF0, 0xF0, 0xF0, 255), dim = IM_COL32(0x8B, 0x8D, 0x91, 255);  // desktop BladesText / TextMuted
+    const float gh = 34.0f;
+    const float y = top + (th::kBottomBarH - gh) * 0.5f + 1.0f;
     float x = th::kSafeX;
-    auto shadowed = [&](ImFont* f, float size, ImVec2 p, ImU32 col, const char* t) {
-        dl->AddText(f, size, ImVec2(p.x, p.y + 2.0f), IM_COL32(0, 0, 0, 0x70), t);
-        dl->AddText(f, size, p, col, t);
-    };
     for (const Hint& h : c.hints) {
-        if (std::string_view(h.glyph) == "LB RB") continue;  // centre group
+        if (std::string_view(h.glyph) == "LB RB") continue;
         std::string g = h.glyph;
         size_t pos = 0;
         while (pos < g.size()) {
             const size_t sp = g.find(' ', pos);
             const std::string one = g.substr(pos, sp == std::string::npos ? std::string::npos : sp - pos);
-            if (one.size() == 1) x += blade::FaceButton(dl, m_f.bodyBold, ImVec2(x, y), 40.0f, one[0]) + 10.0f;
-            else x += blade::Chip(dl, m_f.bodyBold, 22.0f, ImVec2(x, y + 4.0f), one.c_str(), OnBar()) + 8.0f;
+            if (one.size() == 1) x += blade::FaceButton(dl, m_f.bodyBold, ImVec2(x, y), gh, one[0]) + 10.0f;
+            else x += blade::Chip(dl, m_f.bodyBold, 20.0f, ImVec2(x, y + 3.0f), one.c_str(), fg) + 8.0f;
             if (sp == std::string::npos) break;
             pos = sp + 1;
         }
-        shadowed(m_f.body, 30.0f, ImVec2(x, y + 2.0f), OnBar(), h.text);
-        x += draw::Measure(m_f.body, 30.0f, h.text).x + 40.0f;
+        dl->AddText(m_f.body, 26.0f, ImVec2(x, y + 2.0f), fg, h.text);
+        x += draw::Measure(m_f.body, 26.0f, h.text).x + 36.0f;
     }
 
-    if (!c.overlayOpen) {
-        // Centre: LB  [vault dial]  RB  (reference footer centre group).
-        const float cx = th::kWidth * 0.5f;
-        const float lb = draw::Measure(m_f.bodyBold, 22.0f, "LB").x + 22.0f;
-        blade::Chip(dl, m_f.bodyBold, 22.0f, ImVec2(cx - 34.0f - lb, y + 6.0f), "LB",
-                    m_blade > 0 ? OnBar() : IM_COL32(255, 255, 255, 90));
-        draw::VaultDial(dl, ImVec2(cx, y + 20.0f), 22.0f, IM_COL32(236, 240, 236, 220), m_pal.dark, 0.0f);
-        blade::Chip(dl, m_f.bodyBold, 22.0f, ImVec2(cx + 34.0f, y + 6.0f), "RB",
-                    m_blade < BladeCount - 1 ? OnBar() : IM_COL32(255, 255, 255, 90));
+    const float cx = th::kWidth * 0.5f;
+    const float lb = draw::Measure(m_f.bodyBold, 20.0f, "LB").x + 20.0f;
+    blade::Chip(dl, m_f.bodyBold, 20.0f, ImVec2(cx - 30.0f - lb, y + 3.0f), "LB", m_blade > 0 ? fg : dim);
+    draw::VaultDial(dl, ImVec2(cx, y + gh * 0.5f), 15.0f, IM_COL32(236, 240, 236, 230), m_pal.color, static_cast<float>(c.time * 0.4));
+    blade::Chip(dl, m_f.bodyBold, 20.0f, ImVec2(cx + 30.0f, y + 3.0f), "RB", m_blade < BladeCount - 1 ? fg : dim);
 
-        // Right: one dot per blade in its color.
-        float dx = th::kWidth - th::kSafeX - static_cast<float>(BladeCount) * 30.0f;
-        for (int i = 0; i < BladeCount; ++i, dx += 30.0f) {
-            const ImVec2 p(dx + 15.0f, y + 20.0f);
-            if (i == m_blade) {
-                dl->AddCircleFilled(p, 10.0f, IM_COL32(255, 255, 255, 235));
-                dl->AddCircleFilled(p, 6.0f, th::kBladeColors[i]);
-            } else {
-                dl->AddCircle(p, 7.0f, IM_COL32(255, 255, 255, 150), 0, 2.0f);
-            }
-        }
-    }
+    // Blade dots; the active marker slides along with the blades.
+    const float pos = m_bladeTween.Value(c.time);
+    const float step = 28.0f;
+    const float dx0 = th::kWidth - th::kSafeX - static_cast<float>(BladeCount) * step;
+    for (int i = 0; i < BladeCount; ++i)
+        dl->AddCircle(ImVec2(dx0 + step * (i + 0.5f), y + gh * 0.5f), 6.0f, dim, 0, 2.0f);
+    dl->AddCircleFilled(ImVec2(dx0 + step * (pos + 0.5f), y + gh * 0.5f), 7.5f, m_pal.color);
 }
 
 void Shell::DrawToast(Ctx& c) {
     if (c.snap->toastSerial != m_seenToast) {
         m_seenToast = c.snap->toastSerial;
         m_toastText = c.snap->toast;
+        m_toastShownAt = c.time;
         m_toastUntil = c.time + 4.0;
     }
     if (m_toastText.empty() || c.time > m_toastUntil) return;
+    // Slides down from under the title bar, fades out at the end.
+    const float in = anim::EaseBlade(static_cast<float>((c.time - m_toastShownAt) / 0.35));
+    const float out = (std::min)(1.0f, static_cast<float>((m_toastUntil - c.time) / 0.4));
+    const float a = in * out;
     const ImVec2 ts = draw::Measure(m_f.bodyBold, th::kFontBody, m_toastText.c_str());
-    const float w = ts.x + 48.0f, h = ts.y + 28.0f;
-    const ImVec2 min((th::kWidth - w) * 0.5f, th::kSafeY + 4.0f);
-    c.dl->AddRectFilled(min, ImVec2(min.x + w, min.y + h), IM_COL32(20, 30, 40, 240), h * 0.5f);
-    c.dl->AddRect(min, ImVec2(min.x + w, min.y + h), th::kFocus, h * 0.5f, 2.0f, 0);
-    c.dl->AddText(m_f.bodyBold, th::kFontBody, ImVec2(min.x + 24.0f, min.y + 14.0f), th::kText, m_toastText.c_str());
+    const float w = ts.x + 56.0f, h = ts.y + 26.0f;
+    const ImVec2 min((th::kWidth - w) * 0.5f, th::kTopBarH + 14.0f - (1.0f - in) * 40.0f);
+    const int start = c.dl->VtxBuffer.Size;
+    c.dl->AddRectFilled(min, ImVec2(min.x + w, min.y + h), IM_COL32(0x0D, 0x11, 0x17, 240), 10.0f);
+    c.dl->AddRectFilled(min, ImVec2(min.x + 6.0f, min.y + h), m_pal.color, 10.0f, ImDrawFlags_RoundLeft);
+    c.dl->AddText(m_f.bodyBold, th::kFontBody, ImVec2(min.x + 30.0f, min.y + 13.0f), IM_COL32(0xF0, 0xF0, 0xF0, 255),
+                  m_toastText.c_str());
+    anim::Transform(c.dl, start, ImVec2(0, 0), a);
 }
 
 void Shell::OpenGitHub(const svc::StoreSnapshot& snap, int itemIndex) {
@@ -427,7 +516,7 @@ void Shell::UsbPage(Ctx& c) {
             const Rect r{ImVec2(area.min.x, y), ImVec2(area.max.x, y + rowH)};
             const bool focused = i == m_usbIndex;
             dl->AddRectFilled(r.min, r.max, IM_COL32(255, 255, 255, 0x1c), 12.0f);
-            if (focused) blade::Selection(dl, r, 12.0f);
+            if (focused) SetFocus(c, r, 12.0f);
             draw::Text(dl, m_f.displayBold, th::kFontHeading - 2, ImVec2(r.min.x + 20, r.min.y + 10), Ink(), f.name.c_str(), r.W() - 420);
             char size[32];
             snprintf(size, sizeof(size), "%.1f MB", static_cast<double>(f.size) / (1024.0 * 1024.0));

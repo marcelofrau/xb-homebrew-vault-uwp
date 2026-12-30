@@ -31,6 +31,7 @@ namespace {
 struct Scene {
     const char* file;
     std::vector<input::Action> script;  // one action per frame, then the UI settles
+    int settle = 100;                    // frames to let animations finish (mid-animation shots use fewer)
 };
 
 bool ReadText(const std::wstring& path, std::string& out) {
@@ -229,6 +230,7 @@ int wmain(int argc, wchar_t** argv) {
         {"10-install-usb.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Down, A::Accept, A::Down}},
         {"11-installed-details.png", {A::NextBlade, A::Down, A::Menu}},
         {"12-installed-confirm-uninstall.png", {A::NextBlade, A::Search}},
+        {"13-blade-slide-midway.png", {A::NextBlade}, 9},
     };
 
     // Warm the image cache once (all art the scenes can show).
@@ -259,7 +261,7 @@ int wmain(int argc, wchar_t** argv) {
     for (const Scene& sc : scenes) {
         ui::Shell shell;
         shell.Init(&store, &textures, fonts);
-        const int settle = 45;
+        const int settle = sc.settle;
         const int total = static_cast<int>(sc.script.size()) * 2 + settle;
         for (int frame = 0; frame <= total; ++frame) {
             input::Actions in{};

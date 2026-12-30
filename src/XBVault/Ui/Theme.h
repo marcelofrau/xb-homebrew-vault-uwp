@@ -16,8 +16,8 @@ inline constexpr float kSafeX = 96.0f;
 inline constexpr float kSafeY = 54.0f;
 
 // ---- fixed full-width bars; the blades live between them
-inline constexpr float kTopBarH = 112.0f;
-inline constexpr float kBottomBarH = 124.0f;
+inline constexpr float kTopBarH = 116.0f;
+inline constexpr float kBottomBarH = 62.0f;  // half of the first version (maintainer)
 inline constexpr float kBladePad = 23.0f;  // container padding: 0 1.2% (reference)
 inline constexpr float kFontBladeLabel = 38.0f;  // clamp(17px, 2.35vw, 39px) at 1920 px
 

@@ -120,6 +120,7 @@
     <ClInclude Include="Platform\Zip.h" />
     <ClInclude Include="Services\Resolver.h" />
     <ClInclude Include="Services\Store.h" />
+    <ClInclude Include="Ui\Anim.h" />
     <ClInclude Include="Ui\BladeArt.h" />
     <ClInclude Include="Ui\Draw.h" />
     <ClInclude Include="Ui\Fonts.h" />
@@ -148,6 +149,7 @@
     <ClCompile Include="Platform\Zip.cpp" />
     <ClCompile Include="Services\Resolver.cpp" />
     <ClCompile Include="Services\Store.cpp" />
+    <ClCompile Include="Ui\Anim.cpp" />
     <ClCompile Include="Ui\BladeArt.cpp" />
     <ClCompile Include="Ui\Draw.cpp" />
     <ClCompile Include="Ui\Fonts.cpp" />
