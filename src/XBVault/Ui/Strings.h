@@ -1,0 +1,24 @@
+// UI string table. The app ships in English only; keeping every user-visible
+// string here keeps wording consistent and makes a future translation a
+// one-file change.
+#pragma once
+
+namespace xbv::ui {
+
+enum class S {
+    AppTitle, AppSubtitle,
+    BladeBrowse, BladeInstalled, BladeDownloads, BladeSettings, BladeAbout,
+    TabFeatured, TabAll, Highlight, RecentlyUpdated,
+    Install, Update, Launch, Uninstall, Close, Details,
+    Installed, UpdateAvailable, Experimental, Active,
+    HintSelect, HintBack, HintGitHub, HintSearch, HintCategory, HintBlade,
+    LoadingCatalog, OfflineCatalog, CatalogError, NoInstalled, NoJobs, Free, Gamepad, NoGamepad,
+    StageQueued, StageResolving, StageDownloading, StageExtracting, StageInstalling, StageDone, StageFailed,
+    SetRefresh, SetClearCache, SetInstallUrl, SetInstallFile, ComingSoon,
+    ConfirmUninstall, Yes, No, Version, Released, FirstRelease, Source, Compatibility, Contributors,
+    Count
+};
+
+const char* T(S key);
+
+}  // namespace xbv::ui

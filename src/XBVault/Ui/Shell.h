@@ -1,0 +1,115 @@
+// Blade shell: the whole TV UI, custom-drawn on the foreground draw list.
+//
+//   LB/RB  switch blade (Browse, Installed, Downloads, Settings, About)
+//   LT/RT  switch tab in Browse (Featured, All, then one per catalog category)
+//   D-pad / left stick  move focus, A select, B back, X GitHub page, Y search
+//
+// Blades are glossy concentric bands (docs/ui-design.md): the active blade and
+// the ones before it stack on the left, the ones after it on the right.
+#pragma once
+
+#include "Input/Gamepad.h"
+#include "Services/Store.h"
+#include "Ui/BladeArt.h"
+#include "Ui/Draw.h"
+#include "Ui/Fonts.h"
+
+#include <string>
+#include <vector>
+
+namespace xbv::gfx {
+class TextureCache;
+}
+
+namespace xbv::ui {
+
+class Shell {
+public:
+    void Init(svc::Store* store, gfx::TextureCache* textures, const Fonts& fonts);
+    void Frame(const input::Actions& in, double time, bool gamepadConnected);
+
+private:
+    enum Blade { Browse, Installed, Downloads, Settings, About, BladeCount };
+    struct Hint {
+        const char* glyph;
+        const char* text;
+    };
+
+    // Per-frame context shared by the views.
+    struct Ctx {
+        const svc::StoreSnapshot* snap = nullptr;
+        const input::Actions* in = nullptr;
+        ImDrawList* dl = nullptr;
+        draw::Rect area;  // content area of the active blade (inside the safe area)
+        double time = 0;
+        std::vector<Hint> hints;
+        bool overlayOpen = false;  // a modal owns input this frame
+    };
+
+    // --- shell parts (Shell.cpp)
+    void DrawBackground(ImDrawList* dl, double time);
+    void DrawBlades(ImDrawList* dl, draw::Rect& content);
+    void DrawHeader(Ctx& c, bool gamepadConnected);
+    void DrawHints(Ctx& c);
+    void DrawToast(Ctx& c);
+    void DetailsOverlay(Ctx& c, bool acceptInput);
+    void ConfirmOverlay(Ctx& c, bool acceptInput);
+    void OpenGitHub(const svc::StoreSnapshot& snap, int itemIndex);
+
+    // --- views (Views.cpp)
+    void BrowseView(Ctx& c);
+    void FeaturedTab(Ctx& c, const draw::Rect& area);
+    void InstalledView(Ctx& c);
+    void DownloadsView(Ctx& c);
+    void SettingsView(Ctx& c);
+    void AboutView(Ctx& c);
+
+    // --- widgets (Views.cpp)
+    void Tile(Ctx& c, int itemIndex, const draw::Rect& r, bool focused);
+    void Hero(Ctx& c, int itemIndex, const draw::Rect& r, bool focused);
+    // showcase = logo letterboxed over a dimmed copy of itself (hero, details);
+    // otherwise the art fills the rect (tiles).
+    void ItemArt(Ctx& c, int itemIndex, const draw::Rect& r, float rounding, ImDrawFlags flags, bool showcase = false);
+    std::vector<int> ItemsForTab(const svc::StoreSnapshot& snap, int tab) const;
+    std::vector<int> RecentItems(const svc::StoreSnapshot& snap, size_t max) const;
+    const char* PrimaryActionLabel(const svc::StoreSnapshot& snap, int itemIndex) const;
+    void PrimaryAction(const svc::StoreSnapshot& snap, int itemIndex);
+
+    // Current blade palette (set every frame) and the text colors that go on its page.
+    blade::Palette m_pal{};
+    ImU32 Ink() const { return m_pal.ink; }
+    ImU32 InkMuted() const { return (m_pal.ink & ~IM_COL32_A_MASK) | (0xB8u << IM_COL32_A_SHIFT); }
+    ImU32 OnBar() const { return IM_COL32(0xf7, 0xf8, 0xee, 255); }
+
+    svc::Store* m_store = nullptr;
+    gfx::TextureCache* m_textures = nullptr;
+    Fonts m_f;
+
+    int m_blade = Browse;
+    float m_bladeAnim = 0.0f;  // eased blade index for the slide animation
+
+    // Browse > Featured tab
+    int m_homeRow = 0;  // 0 = hero, 1 = recent row
+    int m_homeCol = 0;
+    float m_homeScroll = 0.0f;
+    // Browse (tab 0 = Featured, 1 = All, 2.. = catalog categories)
+    int m_tab = 0;
+    int m_browseIndex = 0;
+    float m_browseScroll = 0.0f;
+    // Installed / Downloads / Settings
+    int m_vaultIndex = 0;
+    float m_vaultScroll = 0.0f;
+    int m_downloadsIndex = 0;
+    int m_settingsIndex = 0;
+
+    // Overlays
+    int m_detailsItem = -1;
+    int m_detailsButton = 0;
+    std::string m_confirmFullName;  // uninstall confirmation target
+    int m_confirmButton = 1;        // default "No"
+    uint64_t m_seenToast = 0;
+    double m_toastUntil = 0.0;
+    std::string m_toastText;
+};
+
+}  // namespace xbv::ui

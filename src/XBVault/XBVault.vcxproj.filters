@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="App"><UniqueIdentifier>{b528dca8-d326-5161-a273-e207358676c1}</UniqueIdentifier></Filter>
+    <Filter Include="Assets"><UniqueIdentifier>{6926625d-6db0-5d16-89bb-848277e001e1}</UniqueIdentifier></Filter>
+    <Filter Include="Assets\Fonts"><UniqueIdentifier>{7914e3c7-cb99-502d-8896-e9785ef8a97c}</UniqueIdentifier></Filter>
+    <Filter Include="Core"><UniqueIdentifier>{48978bc8-43db-5de6-87bf-78526df033c8}</UniqueIdentifier></Filter>
+    <Filter Include="Gfx"><UniqueIdentifier>{030e44b2-a396-5f08-a28d-72e71e11580c}</UniqueIdentifier></Filter>
+    <Filter Include="Input"><UniqueIdentifier>{68493656-1676-5719-9821-334feced403c}</UniqueIdentifier></Filter>
+    <Filter Include="Package"><UniqueIdentifier>{6399f08a-114d-56ea-bd3b-ebd44dd502c8}</UniqueIdentifier></Filter>
+    <Filter Include="Platform"><UniqueIdentifier>{285ac967-f254-5bf8-8a5b-5e9cc2dd6652}</UniqueIdentifier></Filter>
+    <Filter Include="Services"><UniqueIdentifier>{370171d5-00a2-53c2-ba2e-22a3364a8148}</UniqueIdentifier></Filter>
+    <Filter Include="Third Party"><UniqueIdentifier>{c2512b84-d152-557e-9ff2-eaa8e6743b8c}</UniqueIdentifier></Filter>
+    <Filter Include="Third Party\imgui"><UniqueIdentifier>{c85e852a-fef4-594c-a5a0-f9224b6460d7}</UniqueIdentifier></Filter>
+    <Filter Include="Third Party\miniz"><UniqueIdentifier>{6ab0e005-9364-533d-b5e7-11b44153a73e}</UniqueIdentifier></Filter>
+    <Filter Include="Ui"><UniqueIdentifier>{4ca91337-21ee-5d04-a6e4-c46e9a445234}</UniqueIdentifier></Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="pch.h" />
+    <ClInclude Include="Core\AssetClassifier.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Core\Catalog.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Core\Installed.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Core\Version.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Gfx\D3D11Context.h"><Filter>Gfx</Filter></ClInclude>
+    <ClInclude Include="Gfx\TextureCache.h"><Filter>Gfx</Filter></ClInclude>
+    <ClInclude Include="Input\Gamepad.h"><Filter>Input</Filter></ClInclude>
+    <ClInclude Include="Platform\Http.h"><Filter>Platform</Filter></ClInclude>
+    <ClInclude Include="Platform\Log.h"><Filter>Platform</Filter></ClInclude>
+    <ClInclude Include="Platform\PackageService.h"><Filter>Platform</Filter></ClInclude>
+    <ClInclude Include="Platform\Paths.h"><Filter>Platform</Filter></ClInclude>
+    <ClInclude Include="Platform\Zip.h"><Filter>Platform</Filter></ClInclude>
+    <ClInclude Include="Services\Resolver.h"><Filter>Services</Filter></ClInclude>
+    <ClInclude Include="Services\Store.h"><Filter>Services</Filter></ClInclude>
+    <ClInclude Include="Ui\BladeArt.h"><Filter>Ui</Filter></ClInclude>
+    <ClInclude Include="Ui\Draw.h"><Filter>Ui</Filter></ClInclude>
+    <ClInclude Include="Ui\Fonts.h"><Filter>Ui</Filter></ClInclude>
+    <ClInclude Include="Ui\Shell.h"><Filter>Ui</Filter></ClInclude>
+    <ClInclude Include="Ui\Strings.h"><Filter>Ui</Filter></ClInclude>
+    <ClInclude Include="Ui\Theme.h"><Filter>Ui</Filter></ClInclude>
+    <ClCompile Include="pch.cpp" />
+    <ClCompile Include="App\App.cpp"><Filter>App</Filter></ClCompile>
+    <ClCompile Include="Core\AssetClassifier.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Core\Catalog.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Core\Installed.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Core\Version.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Gfx\D3D11Context.cpp"><Filter>Gfx</Filter></ClCompile>
+    <ClCompile Include="Gfx\TextureCache.cpp"><Filter>Gfx</Filter></ClCompile>
+    <ClCompile Include="Input\Gamepad.cpp"><Filter>Input</Filter></ClCompile>
+    <ClCompile Include="Platform\Http.cpp"><Filter>Platform</Filter></ClCompile>
+    <ClCompile Include="Platform\Log.cpp"><Filter>Platform</Filter></ClCompile>
+    <ClCompile Include="Platform\PackageService.cpp"><Filter>Platform</Filter></ClCompile>
+    <ClCompile Include="Platform\Paths.cpp"><Filter>Platform</Filter></ClCompile>
+    <ClCompile Include="Platform\Zip.cpp"><Filter>Platform</Filter></ClCompile>
+    <ClCompile Include="Services\Resolver.cpp"><Filter>Services</Filter></ClCompile>
+    <ClCompile Include="Services\Store.cpp"><Filter>Services</Filter></ClCompile>
+    <ClCompile Include="Ui\BladeArt.cpp"><Filter>Ui</Filter></ClCompile>
+    <ClCompile Include="Ui\Draw.cpp"><Filter>Ui</Filter></ClCompile>
+    <ClCompile Include="Ui\Fonts.cpp"><Filter>Ui</Filter></ClCompile>
+    <ClCompile Include="Ui\Shell.cpp"><Filter>Ui</Filter></ClCompile>
+    <ClCompile Include="Ui\Strings.cpp"><Filter>Ui</Filter></ClCompile>
+    <ClCompile Include="Ui\Views.cpp"><Filter>Ui</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\imgui\imgui.cpp"><Filter>Third Party\imgui</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp"><Filter>Third Party\imgui</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp"><Filter>Third Party\imgui</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\imgui\imgui_widgets.cpp"><Filter>Third Party\imgui</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\imgui\imgui_demo.cpp"><Filter>Third Party\imgui</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\imgui\backends\imgui_impl_dx11.cpp"><Filter>Third Party\imgui</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\miniz\miniz.c"><Filter>Third Party\miniz</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\miniz\miniz_tdef.c"><Filter>Third Party\miniz</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\miniz\miniz_tinfl.c"><Filter>Third Party\miniz</Filter></ClCompile>
+    <ClCompile Include="..\..\third_party\miniz\miniz_zip.c"><Filter>Third Party\miniz</Filter></ClCompile>
+    <None Include="Package.appxmanifest.in"><Filter>Package</Filter></None>
+    <None Include="build_number.txt"><Filter>Package</Filter></None>
+    <AppxManifest Include="$(IntDir)Package.appxmanifest"><Filter>Package</Filter></AppxManifest>
+    <Image Include="Assets\*.png"><Filter>Assets</Filter></Image>
+    <None Include="Assets\Fonts\*.ttf"><Filter>Assets\Fonts</Filter></None>
+    <None Include="Assets\Fonts\licenses\*.txt"><Filter>Assets\Fonts</Filter></None>
+  </ItemGroup>
+</Project>

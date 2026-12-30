@@ -1,0 +1,53 @@
+// Blade artwork, ported from the reference implementation at
+// https://blades-dashboard.vercel.app/ (inspected 2026-12-30; see
+// docs/ui-design.md#reference-blades-dashboard). Each blade there is an SVG
+// (viewBox 0 0 100 720, preserveAspectRatio="none") made of four paths:
+//   1. metal body      fill: horizontal "metal" gradient, stroke #464e52
+//   2. tint band       the colored frame around the label slot (silver when inactive)
+//   3. highlight line  white 2 px stroke, alpha 0xB5
+//   4. gloss           white fill, alpha 0x75, on the lower swell
+// The SVG is 17 px wider than its rail so it overlaps the next blade, has a
+// drop-shadow(5px 0 4px #00000075), and is mirrored (scaleX(-1)) on the right.
+// Here the same paths are sampled and tessellated into ImDrawList triangles.
+#pragma once
+
+#include "imgui.h"
+#include "Ui/Draw.h"
+
+namespace xbv::ui::blade {
+
+// Per-blade palette, same fields as the reference's blade table
+// (e.g. games = {#438924, light #c1eb8d, mid #85c64f, dark #23551a, ink #213914}).
+struct Palette {
+    ImU32 color, light, mid, dark, ink;
+};
+
+inline constexpr float kRail = 90.0f;     // --rail: min(4.8vw, 90px) at 1920 px
+inline constexpr float kOverflow = 17.0f;  // svg width: calc(100% + 17px)
+
+// Draws one blade into the rail [slotX, slotX + kRail] x [y0, y1].
+//   mirrored  right-hand stack (svg scaleX(-1))
+//   tint      palette of the active blade, or nullptr for the silver inactive look
+void Draw(ImDrawList* dl, float slotX, float y0, float y1, bool mirrored, const Palette* tint, ImFont* font,
+          float fontSize, const char* label);
+
+// Active page background: radial light pool + 110deg linear gradient, with the
+// reference's inset side shadows.
+void Page(ImDrawList* dl, const draw::Rect& r, const Palette& p);
+
+// Full-width bars in the reference's header/footer style, tinted with the palette.
+void TopBar(ImDrawList* dl, const draw::Rect& r, const Palette& p);
+void BottomBar(ImDrawList* dl, const draw::Rect& r, const Palette& p);
+
+// Glossy white selection highlight used for the focused item (reference:
+// linear-gradient(100deg, #ffffff90, #ffffff35 60%, #ffffff08) + 1 px rims).
+void Selection(ImDrawList* dl, const draw::Rect& r, float rounding);
+
+// Round face-button glyph with the reference's radial gradients
+// (A green, B red, X blue, Y yellow). Returns the width used.
+float FaceButton(ImDrawList* dl, ImFont* font, ImVec2 pos, float size, char button, float alpha = 1.0f);
+
+// LB / RB style chip: 1 px #ffffff50 border, 6 px radius.
+float Chip(ImDrawList* dl, ImFont* font, float fontSize, ImVec2 pos, const char* text, ImU32 textCol);
+
+}  // namespace xbv::ui::blade

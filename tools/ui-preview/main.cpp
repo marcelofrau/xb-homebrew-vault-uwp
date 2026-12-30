@@ -1,0 +1,270 @@
+// ui-preview: renders the real blade shell (src/XBVault/Ui) off-screen on the
+// desktop and writes 1920x1080 PNGs, so UI work can be reviewed without a console.
+//
+//   UiPreview.exe [outDir] [fontsDir]
+//
+// Uses the live Emulation Revival catalog (falls back to <outDir>\catalog.json),
+// a few fake installed packages and jobs, and scripted gamepad input per scene.
+// Same Shell/Views/Draw code as the Xbox build; only App.cpp is replaced.
+#include "pch.h"
+
+#include "Core/Catalog.h"
+#include "Gfx/TextureCache.h"
+#include "Platform/Http.h"
+#include "Platform/Paths.h"
+#include "Services/Store.h"
+#include "Ui/Fonts.h"
+#include "Ui/Shell.h"
+#include "Ui/Strings.h"
+#include "Ui/Theme.h"
+
+#include "imgui.h"
+#include "backends/imgui_impl_dx11.h"
+
+#include <cstdio>
+
+using Microsoft::WRL::ComPtr;
+using namespace xbv;
+
+namespace {
+
+struct Scene {
+    const char* file;
+    std::vector<input::Action> script;  // one action per frame, then the UI settles
+};
+
+bool ReadText(const std::wstring& path, std::string& out) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) return false;
+    char buf[65536];
+    size_t n;
+    out.clear();
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
+    fclose(f);
+    return !out.empty();
+}
+
+void WriteText(const std::wstring& path, const std::string& data) {
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f) {
+        fwrite(data.data(), 1, data.size(), f);
+        fclose(f);
+    }
+}
+
+bool SavePng(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* rt, const std::wstring& path) {
+    D3D11_TEXTURE2D_DESC d{};
+    rt->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(dev->CreateTexture2D(&d, nullptr, &staging))) return false;
+    ctx->CopyResource(staging.Get(), rt);
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(ctx->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    std::vector<uint8_t> px(static_cast<size_t>(d.Width) * d.Height * 4);
+    for (UINT y = 0; y < d.Height; ++y) {
+        const uint8_t* src = static_cast<const uint8_t*>(m.pData) + static_cast<size_t>(y) * m.RowPitch;
+        uint8_t* dst = px.data() + static_cast<size_t>(y) * d.Width * 4;
+        memcpy(dst, src, d.Width * 4);
+        for (UINT x = 0; x < d.Width; ++x) dst[x * 4 + 3] = 255;  // opaque screenshot
+    }
+    ctx->Unmap(staging.Get(), 0);
+
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapEncoder> enc;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) ||
+        FAILED(wic->CreateStream(&stream)) || FAILED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) ||
+        FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) ||
+        FAILED(enc->Initialize(stream.Get(), WICBitmapEncoderNoCache)) || FAILED(enc->CreateNewFrame(&frame, nullptr)) ||
+        FAILED(frame->Initialize(nullptr)) || FAILED(frame->SetSize(d.Width, d.Height)))
+        return false;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    frame->SetPixelFormat(&fmt);
+    if (FAILED(frame->WritePixels(d.Height, d.Width * 4, static_cast<UINT>(px.size()), px.data()))) return false;
+    return SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
+}
+
+// Fake console state so every badge/state shows up in the screenshots.
+svc::StoreSnapshot MakeSnapshot(const core::Catalog& cat) {
+    svc::StoreSnapshot s;
+    s.catalog = cat;
+    s.catalogStatus = svc::CatalogStatus::Ready;
+    s.stagingFreeBytes = 184ull << 30;
+
+    int emus = 0;
+    for (const auto& it : cat.items) {
+        if (it.category != "Emulators" || emus >= 3) continue;
+        core::InstalledPackage p;
+        p.name = it.appId;
+        p.displayName = it.title;
+        p.familyName = it.appId + "_preview0000";
+        p.fullName = it.appId + "_" + it.version + "_x64__preview0000";
+        p.signature = core::SignatureKind::Developer;
+        p.version = core::Version::Parse(it.version).value_or(core::Version{1, 0, 0, 0});
+        if (emus == 1) p.version = core::Version{0, 1, 0, 0};  // older than the catalog => "Update available"
+        s.installed.push_back(p);
+        ++emus;
+    }
+
+    auto job = [&](int id, const char* title, svc::JobStage st, double prog, uint64_t done, uint64_t total, const char* msg) {
+        svc::Job j;
+        j.id = id;
+        j.title = title;
+        j.stage = st;
+        j.progress = prog;
+        j.bytesDone = done;
+        j.bytesTotal = total;
+        j.message = msg;
+        s.jobs.push_back(j);
+    };
+    job(1, "ScummVM", svc::JobStage::Done, 1.0, 0, 0, "Installed");
+    job(2, "Celeste Classic", svc::JobStage::Failed, 0.0, 0, 0, "Not enough space on the console (ERROR_DISK_FULL)");
+    job(3, "Ymir", svc::JobStage::Installing, 0.62, 0, 0, "Ymir_0.4.4.1440_x64.msix");
+    job(4, "Azahar", svc::JobStage::Downloading, 0.41, 61ull << 20, 148ull << 20, "Azahar_0.2126.2.1.msix");
+    return s;
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    const std::wstring outDir = argc > 1 ? argv[1] : L"out\\preview";
+    const std::wstring fontsDir = argc > 2 ? argv[2] : L"src\\XBVault\\Assets\\Fonts";
+    paths::EnsureDirectory(outDir);
+
+    // Catalog: live, else the copy from the last run.
+    core::Catalog catalog;
+    std::string err, body;
+    const auto resp = net::GetString(core::kCatalogUrl);
+    if (resp.ok) {
+        body = resp.body;
+        WriteText(outDir + L"\\catalog.json", body);
+    } else {
+        fprintf(stderr, "catalog fetch failed (%s), using cached copy\n", resp.error.c_str());
+        ReadText(outDir + L"\\catalog.json", body);
+    }
+    if (!core::ParseCatalog(body, catalog, err)) {
+        fprintf(stderr, "no catalog: %s\n", err.c_str());
+        return 1;
+    }
+    printf("catalog: %zu items\n", catalog.items.size());
+
+    // Off-screen D3D11 target.
+    ComPtr<ID3D11Device> dev;
+    ComPtr<ID3D11DeviceContext> ctx;
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                 D3D11_SDK_VERSION, &dev, nullptr, &ctx))) {
+        fprintf(stderr, "D3D11CreateDevice failed\n");
+        return 1;
+    }
+    D3D11_TEXTURE2D_DESC td{};
+    td.Width = 1920;
+    td.Height = 1080;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> rt;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    dev->CreateTexture2D(&td, nullptr, &rt);
+    dev->CreateRenderTargetView(rt.Get(), nullptr, &rtv);
+
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1920, 1080);
+    const ui::Fonts fonts = ui::LoadFonts(paths::ToUtf8(fontsDir), ui::theme::kFontBody);
+    ImGui_ImplDX11_Init(dev.Get(), ctx.Get());
+
+    gfx::TextureCache textures;
+    textures.Init(dev.Get(), outDir + L"\\image-cache");
+    svc::Store store;
+    store.InjectSnapshotForPreview(MakeSnapshot(catalog));
+
+    // Tab index of "Emulators" in the Browse strip (0 = All).
+    int emuTab = 0;
+    const auto cats = catalog.Categories();
+    for (size_t i = 0; i < cats.size(); ++i)
+        if (cats[i] == "Emulators") emuTab = static_cast<int>(i) + 1;
+
+    using A = input::Action;
+    // Blades: Browse(0) Installed(1) Downloads(2) Settings(3) About(4). Browse tabs: Featured(0) All(1) cats(2..).
+    std::vector<A> browseEmus;
+    for (int i = 0; i < emuTab + 1; ++i) browseEmus.push_back(A::NextTab);  // +1: Featured and All come first
+    std::vector<A> details = browseEmus;
+    details.push_back(A::Right);
+    details.push_back(A::Accept);
+
+    const std::vector<Scene> scenes = {
+        {"01-browse-featured.png", {}},
+        {"02-browse-featured-row.png", {A::Down, A::Right}},
+        {"03-browse-emulators.png", browseEmus},
+        {"04-details.png", details},
+        {"05-installed.png", {A::NextBlade, A::Down}},
+        {"06-downloads.png", {A::NextBlade, A::NextBlade}},
+        {"07-settings.png", {A::NextBlade, A::NextBlade, A::NextBlade}},
+        {"08-about.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::NextBlade}},
+    };
+
+    // Warm the image cache once (all art the scenes can show).
+    {
+        ui::Shell warm;
+        warm.Init(&store, &textures, fonts);
+        const double t0 = static_cast<double>(GetTickCount64()) / 1000.0;
+        for (int frame = 0; frame < 600; ++frame) {
+            io.DeltaTime = 1.0f / 60.0f;
+            for (const auto& it : catalog.items) textures.Get(it.imageUrl);
+            ImGui_ImplDX11_NewFrame();
+            ImGui::NewFrame();
+            warm.Frame(input::Actions{}, frame / 60.0, true);
+            ImGui::Render();
+            ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+            size_t pending = 0;
+            for (const auto& it : catalog.items)
+                if (textures.Get(it.imageUrl) == ImTextureID_Invalid && !textures.Failed(it.imageUrl)) ++pending;
+            if (pending == 0) break;
+            if (static_cast<double>(GetTickCount64()) / 1000.0 - t0 > 60.0) break;
+            Sleep(30);
+        }
+        size_t failed = 0;
+        for (const auto& it : catalog.items) failed += textures.Failed(it.imageUrl) ? 1 : 0;
+        printf("images: %zu failed to load/decode\n", failed);
+    }
+
+    for (const Scene& sc : scenes) {
+        ui::Shell shell;
+        shell.Init(&store, &textures, fonts);
+        const int settle = 45;
+        const int total = static_cast<int>(sc.script.size()) * 2 + settle;
+        for (int frame = 0; frame <= total; ++frame) {
+            input::Actions in{};
+            // Inputs on even frames so each press is a fresh edge.
+            if (frame % 2 == 0 && frame / 2 < static_cast<int>(sc.script.size()))
+                in.pressed[static_cast<int>(sc.script[static_cast<size_t>(frame / 2)])] = true;
+            io.DeltaTime = 1.0f / 60.0f;
+            ImGui_ImplDX11_NewFrame();
+            ImGui::NewFrame();
+            shell.Frame(in, 1.0 + frame / 60.0, true);
+            ImGui::Render();
+            const float clear[4] = {0.02f, 0.06f, 0.09f, 1.0f};
+            ID3D11RenderTargetView* v = rtv.Get();
+            ctx->OMSetRenderTargets(1, &v, nullptr);
+            ctx->ClearRenderTargetView(v, clear);
+            D3D11_VIEWPORT vp{0, 0, 1920, 1080, 0, 1};
+            ctx->RSSetViewports(1, &vp);
+            ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        }
+        const std::wstring path = outDir + L"\\" + paths::ToWide(sc.file);
+        printf("%s %s\n", SavePng(dev.Get(), ctx.Get(), rt.Get(), path) ? "wrote" : "FAILED", sc.file);
+    }
+
+    textures.Shutdown();
+    ImGui_ImplDX11_Shutdown();
+    ImGui::DestroyContext();
+    return 0;
+}

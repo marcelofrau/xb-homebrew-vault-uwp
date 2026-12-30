@@ -1,0 +1,35 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 18
+VisualStudioVersion = 18.0.11205.157
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "XBVault", "src\XBVault\XBVault.vcxproj", "{7F1B8728-9924-4421-AB32-A30A4643F675}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "UiPreview", "tools\ui-preview\UiPreview.vcxproj", "{55B6DE6B-6088-4A43-AA6C-E1E498DE7A5E}"
+	ProjectSection(ProjectDependencies) = postProject
+		{7F1B8728-9924-4421-AB32-A30A4643F675} = {7F1B8728-9924-4421-AB32-A30A4643F675}
+	EndProjectSection
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{7F1B8728-9924-4421-AB32-A30A4643F675}.Debug|x64.ActiveCfg = Debug|x64
+		{7F1B8728-9924-4421-AB32-A30A4643F675}.Debug|x64.Build.0 = Debug|x64
+		{7F1B8728-9924-4421-AB32-A30A4643F675}.Debug|x64.Deploy.0 = Debug|x64
+		{7F1B8728-9924-4421-AB32-A30A4643F675}.Release|x64.ActiveCfg = Release|x64
+		{7F1B8728-9924-4421-AB32-A30A4643F675}.Release|x64.Build.0 = Release|x64
+		{7F1B8728-9924-4421-AB32-A30A4643F675}.Release|x64.Deploy.0 = Release|x64
+		{55B6DE6B-6088-4A43-AA6C-E1E498DE7A5E}.Debug|x64.ActiveCfg = Debug|x64
+		{55B6DE6B-6088-4A43-AA6C-E1E498DE7A5E}.Debug|x64.Build.0 = Debug|x64
+		{55B6DE6B-6088-4A43-AA6C-E1E498DE7A5E}.Release|x64.ActiveCfg = Release|x64
+		{55B6DE6B-6088-4A43-AA6C-E1E498DE7A5E}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {3C5E2B4A-91D7-4F0E-8C6B-2A7D5E9F1B30}
+	EndGlobalSection
+EndGlobal

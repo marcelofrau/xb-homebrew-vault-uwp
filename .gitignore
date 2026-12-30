@@ -1,0 +1,21 @@
+# build output
+out/
+*.user
+*.suo
+.vs/
+*.log
+# signing material: never commit
+certs/
+*.pfx
+*.cer
+# packages
+*.msix
+*.appx
+*.msixbundle
+*.appxbundle
+*.appxsym
+# local secrets / editor
+.env
+.env.*
+.clangd
+compile_commands.json
