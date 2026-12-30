@@ -79,4 +79,25 @@ Extracted ExtractPackages(const std::wstring& zipPath, const std::wstring& destD
     return out;
 }
 
+bool ReadEntry(const std::wstring& zipPath, const char* entryName, std::string& out, size_t maxBytes) {
+    FILE* in = nullptr;
+    if (_wfopen_s(&in, zipPath.c_str(), L"rb") != 0 || !in) return false;
+    _fseeki64(in, 0, SEEK_END);
+    const auto size = static_cast<mz_uint64>(_ftelli64(in));
+    _fseeki64(in, 0, SEEK_SET);
+    mz_zip_archive zip{};
+    bool ok = false;
+    if (mz_zip_reader_init_cfile(&zip, in, size, 0)) {
+        const int idx = mz_zip_reader_locate_file(&zip, entryName, nullptr, 0);  // flags 0 = case-insensitive
+        mz_zip_archive_file_stat st{};
+        if (idx >= 0 && mz_zip_reader_file_stat(&zip, static_cast<mz_uint>(idx), &st) && st.m_uncomp_size <= maxBytes) {
+            out.resize(static_cast<size_t>(st.m_uncomp_size));
+            ok = mz_zip_reader_extract_to_mem(&zip, static_cast<mz_uint>(idx), out.data(), out.size(), 0) != 0;
+        }
+        mz_zip_reader_end(&zip);
+    }
+    fclose(in);
+    return ok;
+}
+
 }  // namespace xbv::zip

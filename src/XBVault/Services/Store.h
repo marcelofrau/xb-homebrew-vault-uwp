@@ -7,6 +7,10 @@
 
 #include "Core/Catalog.h"
 #include "Core/Installed.h"
+#include "Core/Overrides.h"
+#include "Platform/LocalFiles.h"
+
+#include <set>
 
 #include <condition_variable>
 #include <deque>
@@ -19,7 +23,9 @@
 
 namespace xbv::svc {
 
-enum class JobStage { Queued, Resolving, Downloading, Extracting, Installing, Done, Failed };
+enum class JobStage { Queued, Resolving, Downloading, Extracting, Installing, Done, Failed, Cancelled };
+
+inline bool IsFinished(JobStage s) { return s == JobStage::Done || s == JobStage::Failed || s == JobStage::Cancelled; }
 
 struct Job {
     int id = 0;
@@ -29,9 +35,22 @@ struct Job {
     double progress = 0.0;  // 0..1 within the current stage
     uint64_t bytesDone = 0, bytesTotal = 0;
     std::string message;
+    bool selfUpdate = false;  // installing a newer XB Homebrew Vault
 };
 
 enum class CatalogStatus { Loading, Ready, Offline, Error };
+
+// This app's own release channel (GitHub releases of the UWP repo).
+inline constexpr const char* kSelfRepo = "marcelofrau/xb-homebrew-vault-uwp";
+
+struct SelfUpdate {
+    enum class State { Unknown, Checking, UpToDate, Available, Installing, ReadyToRestart, Failed };
+    State state = State::Unknown;
+    std::string current;     // running version
+    std::string latest;      // newest release tag (normalized)
+    std::string releaseUrl;  // html_url of the release
+    std::string message;     // error / note
+};
 
 struct StoreSnapshot {
     core::Catalog catalog;
@@ -43,7 +62,14 @@ struct StoreSnapshot {
     std::vector<int> installedToItem;               // per installed: catalog index or -1
     std::vector<int> itemToInstalled;               // per catalog item: installed index or -1
 
+    std::shared_ptr<const core::Overrides> overrides;  // package-overrides.json (desktop's file)
+
     std::vector<Job> jobs;
+    SelfUpdate self;
+
+    bool scanningLocal = false;
+    bool scannedLocal = false;
+    std::vector<files::LocalFile> localPackages;
     uint64_t stagingFreeBytes = 0;
     std::string toast;  // last user-facing notice
     uint64_t toastSerial = 0;
@@ -51,6 +77,7 @@ struct StoreSnapshot {
     core::InstallState StateOf(size_t itemIndex) const;
     const core::InstalledPackage* InstalledFor(size_t itemIndex) const;
     bool HasActiveJobFor(const std::string& itemId) const;
+    std::vector<int> UpdatableItems() const;  // catalog indices with an update
 };
 
 class Store {
@@ -68,6 +95,12 @@ public:
     void Uninstall(const std::string& fullName);
     void Launch(const std::string& familyName);
     void ClearStagingCache();
+    void Cancel(int jobId);
+    void ClearFinished();
+    void UpdateAll();
+    void CheckSelfUpdate();
+    void InstallSelfUpdate();
+    void ScanLocalPackages();
 
     // tools/ui-preview only: show a canned snapshot without starting the workers.
     void InjectSnapshotForPreview(StoreSnapshot snap);
@@ -94,6 +127,10 @@ private:
     void DoLoadCatalog(bool force);
     void DoListInstalled();
     void DoInstall(int jobId, std::string itemId, std::string url, std::wstring localFile);
+    void DoLoadOverrides();
+    void DoCheckSelfUpdate();
+    bool IsCancelled(int jobId);
+    int AddJob(const std::string& itemId, const std::string& title, bool selfUpdate = false);
     void UpdateJob(int jobId, const std::function<void(Job&)>& mutate, bool throttle = false);
 
     mutable std::mutex m_snapMutex;
@@ -101,6 +138,8 @@ private:
     Worker m_control;
     Worker m_jobs;
     std::atomic<int> m_nextJobId{1};
+    std::mutex m_cancelMutex;
+    std::set<int> m_cancelled;
     std::chrono::steady_clock::time_point m_lastProgressPublish{};
 };
 

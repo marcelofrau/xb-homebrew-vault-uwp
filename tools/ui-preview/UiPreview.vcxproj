@@ -53,9 +53,13 @@
   <ItemGroup>
     <ClCompile Include="$(AppSrc)pch.cpp"><PrecompiledHeader>Create</PrecompiledHeader></ClCompile>
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="$(AppSrc)Ui\Keyboard.cpp" />
+    <ClCompile Include="$(AppSrc)Platform\LocalFiles.cpp" />
+    <ClCompile Include="$(AppSrc)Core\PackageIdentity.cpp" />
     <ClCompile Include="$(AppSrc)Core\AssetClassifier.cpp" />
     <ClCompile Include="$(AppSrc)Core\Catalog.cpp" />
     <ClCompile Include="$(AppSrc)Core\Installed.cpp" />
+    <ClCompile Include="$(AppSrc)Core\Overrides.cpp" />
     <ClCompile Include="$(AppSrc)Core\Version.cpp" />
     <ClCompile Include="$(AppSrc)Gfx\TextureCache.cpp" />
     <ClCompile Include="$(AppSrc)Input\Gamepad.cpp" />

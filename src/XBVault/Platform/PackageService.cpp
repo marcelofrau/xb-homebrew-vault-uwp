@@ -2,6 +2,7 @@
 #include "Platform/PackageService.h"
 #include "Platform/Log.h"
 #include "Platform/Paths.h"
+#include "Platform/Zip.h"
 
 using namespace winrt;
 using namespace winrt::Windows::ApplicationModel;
@@ -81,35 +82,120 @@ std::vector<core::InstalledPackage> ListInstalled(std::string& error) {
     return out;
 }
 
+namespace {
+
+Result FromDeployment(const DeploymentResult& res) {
+    Result r;
+    r.hr = static_cast<int32_t>(res.ExtendedErrorCode());
+    r.ok = r.hr >= 0;
+    if (!r.ok) {
+        r.error = paths::ToUtf8(res.ErrorText());
+        const std::string hint = HintFor(r.hr);
+        if (!hint.empty()) r.error = hint + " — " + r.error;
+    }
+    return r;
+}
+
+}  // namespace
+
 Result Install(const std::wstring& mainPath, const std::vector<std::wstring>& depPaths,
-               const std::function<void(double)>& progress01) {
+               const std::function<void(double)>& progress01, InstallMode mode) {
+    PackageManager pm;
+    Uri mainUri(paths::ToFileUri(mainPath));
+    auto onProgress = [progress01](auto const&, DeploymentProgress const& p) {
+        if (progress01) progress01(static_cast<double>(p.percentage) / 100.0);
+    };
+
+    if (mode == InstallMode::DeferIfInUse) {
+        try {
+            AddPackageOptions options;
+            for (const auto& d : depPaths) options.DependencyPackageUris().Append(Uri(paths::ToFileUri(d)));
+            options.DeferRegistrationWhenPackagesAreInUse(true);
+            options.ForceAppShutdown(false);
+            XBV_LOG_INFO("AddPackageByUriAsync (deferred) %s", paths::ToUtf8(mainPath).c_str());
+            auto op = pm.AddPackageByUriAsync(mainUri, options);
+            op.Progress(onProgress);
+            const DeploymentResult res = op.get();
+            Result r = FromDeployment(res);
+            if (r.ok) {
+                try {
+                    r.deferred = !res.IsRegistered();
+                } catch (const hresult_error&) {
+                    r.deferred = true;  // IsRegistered missing: assume it waits for us to close
+                }
+            }
+            XBV_LOG_INFO("AddPackageByUriAsync -> 0x%08X deferred=%d %s", static_cast<unsigned>(r.hr), r.deferred ? 1 : 0,
+                         r.error.c_str());
+            return r;
+        } catch (const hresult_error& e) {
+            // E_NOINTERFACE / class not registered on older OS builds: fall back below.
+            XBV_LOG_WARN("deferred install unavailable (0x%08X), falling back to ForceApplicationShutdown",
+                         static_cast<unsigned>(e.code()));
+        }
+    }
+
     try {
-        PackageManager pm;
-        Uri mainUri(paths::ToFileUri(mainPath));
         IVector<Uri> deps = single_threaded_vector<Uri>();
         for (const auto& d : depPaths) deps.Append(Uri(paths::ToFileUri(d)));
-
         XBV_LOG_INFO("AddPackageAsync %s (+%zu deps)", paths::ToUtf8(mainPath).c_str(), depPaths.size());
         auto op = pm.AddPackageAsync(mainUri, deps, DeploymentOptions::ForceApplicationShutdown);
-        if (progress01) {
-            op.Progress([progress01](auto const&, DeploymentProgress const& p) {
-                progress01(static_cast<double>(p.percentage) / 100.0);
-            });
-        }
-        DeploymentResult res = op.get();
-        Result r;
-        r.hr = static_cast<int32_t>(res.ExtendedErrorCode());
-        r.ok = r.hr >= 0;
-        if (!r.ok) {
-            r.error = paths::ToUtf8(res.ErrorText());
-            const std::string hint = HintFor(r.hr);
-            if (!hint.empty()) r.error = hint + " — " + r.error;
-        }
+        op.Progress(onProgress);
+        Result r = FromDeployment(op.get());
         XBV_LOG_INFO("AddPackageAsync -> 0x%08X %s", static_cast<unsigned>(r.hr), r.error.c_str());
         return r;
     } catch (const hresult_error& e) {
         XBV_LOG_ERROR("AddPackageAsync threw 0x%08X", static_cast<unsigned>(e.code()));
         return FromException(e);
+    }
+}
+
+core::PackageIdentity CurrentIdentity() {
+    core::PackageIdentity id;
+    try {
+        const PackageId pid = Package::Current().Id();
+        id.name = paths::ToUtf8(pid.Name());
+        id.publisher = paths::ToUtf8(pid.Publisher());
+        const PackageVersion v = pid.Version();
+        id.version = {v.Major, v.Minor, v.Build, v.Revision};
+    } catch (const hresult_error&) {
+        // No package identity (desktop preview host).
+    }
+    return id;
+}
+
+std::string CurrentFamilyName() {
+    try {
+        return paths::ToUtf8(Package::Current().Id().FamilyName());
+    } catch (const hresult_error&) {
+        return {};
+    }
+}
+
+std::optional<core::PackageIdentity> ReadIdentity(const std::wstring& packagePath) {
+    std::string xml;
+    if (zip::ReadEntry(packagePath, "AppxManifest.xml", xml)) return core::ParseManifestIdentity(xml, false);
+    if (zip::ReadEntry(packagePath, "AppxMetadata/AppxBundleManifest.xml", xml)) return core::ParseManifestIdentity(xml, true);
+    return std::nullopt;
+}
+
+void RestartApp() {
+    using namespace winrt::Windows::ApplicationModel::Core;
+    try {
+        auto op = CoreApplication::RequestRestartAsync(L"");
+        op.Completed([](auto const& o, auto const&) {
+            AppRestartFailureReason reason = AppRestartFailureReason::Other;
+            try {
+                reason = o.GetResults();
+            } catch (...) {
+            }
+            if (reason != AppRestartFailureReason::RestartPending) {
+                XBV_LOG_WARN("RequestRestartAsync refused (%d); exiting", static_cast<int>(reason));
+                CoreApplication::Exit();
+            }
+        });
+    } catch (const hresult_error& e) {
+        XBV_LOG_WARN("RequestRestartAsync threw 0x%08X; exiting", static_cast<unsigned>(e.code()));
+        CoreApplication::Exit();
     }
 }
 

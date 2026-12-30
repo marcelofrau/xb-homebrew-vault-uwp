@@ -13,6 +13,7 @@
 #include "Ui/BladeArt.h"
 #include "Ui/Draw.h"
 #include "Ui/Fonts.h"
+#include "Ui/Keyboard.h"
 
 #include <string>
 #include <vector>
@@ -42,8 +43,10 @@ private:
         ImDrawList* dl = nullptr;
         draw::Rect area;  // content area of the active blade (inside the safe area)
         double time = 0;
+        // Bottom-bar hints: only navigation and actions that are NOT drawn on screen as
+        // a glyph button (docs/ui-design.md#gamepad-rules).
         std::vector<Hint> hints;
-        bool overlayOpen = false;  // a modal owns input this frame
+        bool overlayOpen = false;  // kept for widgets; there are no modals any more
     };
 
     // --- shell parts (Shell.cpp)
@@ -52,9 +55,11 @@ private:
     void DrawHeader(Ctx& c, bool gamepadConnected);
     void DrawHints(Ctx& c);
     void DrawToast(Ctx& c);
-    void DetailsOverlay(Ctx& c, bool acceptInput);
-    void ConfirmOverlay(Ctx& c, bool acceptInput);
+    // In-blade sub-pages (no modals): details of a catalog item, USB package list.
+    void DetailsPage(Ctx& c);
+    void UsbPage(Ctx& c);
     void OpenGitHub(const svc::StoreSnapshot& snap, int itemIndex);
+    bool ArmOrConfirmUninstall(const std::string& fullName, double time);  // true = uninstall started
 
     // --- views (Views.cpp)
     void BrowseView(Ctx& c);
@@ -102,11 +107,18 @@ private:
     int m_downloadsIndex = 0;
     int m_settingsIndex = 0;
 
-    // Overlays
-    int m_detailsItem = -1;
-    int m_detailsButton = 0;
-    std::string m_confirmFullName;  // uninstall confirmation target
-    int m_confirmButton = 1;        // default "No"
+    // In-blade sub-pages
+    Keyboard m_keyboard;  // Settings > Install from URL
+    bool m_usbOpen = false;
+    int m_usbIndex = 0;
+    float m_usbScroll = 0.0f;
+    float m_downloadsScroll = 0.0f;
+    int m_detailsItem = -1;  // catalog item shown inline in the current blade
+    // Inline uninstall confirmation: first Y arms it, a second Y within a few seconds confirms.
+    std::string m_armedUninstall;
+    double m_armedUntil = 0.0;
+    int m_lastBlade = Browse;
+    bool m_detailsLive = false, m_keyboardLive = false, m_usbLive = false;  // open since the previous frame
     uint64_t m_seenToast = 0;
     double m_toastUntil = 0.0;
     std::string m_toastText;

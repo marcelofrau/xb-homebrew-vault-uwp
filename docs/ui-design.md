@@ -109,6 +109,26 @@ public 1.0, ask the author or redraw the paths (tracked in [roadmap.md](roadmap.
 
 ImGui 1.92+ builds glyphs on demand at any size, so there are no baked sizes.
 
+## Gamepad rules
+
+Maintainer rules (2026-12-30). Every new screen must follow them.
+
+1. **Gamepad first, always.** Every on-screen action is a glyph button
+   (`blade::ActionButton`) bound to its own gamepad button: A/B/X/Y, Menu, View,
+   LT/RT. **Buttons never take focus.** D-pad focus moves only between content
+   items (tiles, list rows) and inside forms (the URL keyboard, the Settings
+   option list).
+2. **No redundant hints.** If an action is drawn on screen with its glyph, it
+   must not appear again in the bottom bar. The bottom bar only carries
+   navigation and actions that have no on-screen button (for example "B Back"
+   on a sub-page, or "A Details" for a tile, which has no button of its own).
+   `LB/RB` is the fixed centre group, and LT/RT are already on the tab strip.
+3. **No modals or popups** unless strictly necessary. Item details, Install from
+   URL (keyboard) and Install from USB are **pages inside the current blade**
+   (B goes back, LB/RB leaves them). Uninstall is confirmed inline: the first Y
+   arms it ("Uninstall this app?" in red on the Y button), a second Y within
+   4 s confirms, and B or moving away disarms it.
+
 ## Input map
 
 | Button | Action |
@@ -116,11 +136,12 @@ ImGui 1.92+ builds glyphs on demand at any size, so there are no baked sizes.
 | LB / RB | previous / next blade (clamped) |
 | LT / RT | previous / next Browse tab |
 | D-pad / left stick | move focus (350 ms initial repeat, 90 ms repeat, 0.18 deadzone; from x-files-uwp `GamepadInputService.cs:529-531`) |
-| A | select / install / launch |
-| B | back or close an overlay (the system back is suppressed) |
-| X | open the item's GitHub page (Edge) |
-| Y | search (M2) · uninstall in Installed |
-| Menu | details (Installed) |
+| A | primary action (Install / Update / Launch), select in forms |
+| B | back from a sub-page, backspace in the keyboard (the system back is suppressed) |
+| X | GitHub page (Browse) · Update (Installed row) · Launch (details) · Cancel (Downloads) · Rescan (USB) · Shift (keyboard) |
+| Y | Uninstall, press twice (details, Installed) · Clear finished (Downloads) · "https://" (keyboard) |
+| Menu | Details (Installed) · GitHub page (details) · Done (keyboard) |
+| View | Update all (Installed) · Cancel (keyboard) |
 
 The shell consumes semantic `input::Actions`. ImGui's gamepad nav is fed in
 parallel for stock widgets: `NavEnableGamepad` is always on and

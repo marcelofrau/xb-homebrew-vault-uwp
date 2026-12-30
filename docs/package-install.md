@@ -27,9 +27,16 @@ Implementation: `Platform/PackageService.cpp`. Orchestration: `Services/Store.cp
 4. Pass dependencies (`VCLibs`, `UI.Xaml`, ...) as the second argument, filtered
    to x64/neutral. Zips are extracted with only package files kept and
    `Dependencies\arm*`/`x86` dropped (`Platform/Zip.cpp`).
-5. **Self-update** (installing a newer XB Homebrew Vault) with
-   `ForceApplicationShutdown` kills us mid-install. Not handled yet (M1).
-6. Registration is per user. Duplicate identities can appear; keep the highest
+5. **Self-update**: the package's own `AppxManifest.xml` is read first
+   (`pkg::ReadIdentity`). If it is this app, the install uses
+   `AddPackageByUriAsync` with `DeferRegistrationWhenPackagesAreInUse`, so the
+   app isn't killed mid-install, then offers a restart. See [self-update.md](self-update.md).
+6. **Cancel**: downloads stop at the next 1 MiB chunk. Once `AddPackageAsync`
+   runs, the job can't be cancelled.
+7. **Install from USB**: the file is installed in place. If the deployment
+   service refuses it (`0x80070005` / `0x80073CF0`), it is copied to staging
+   with `CopyFileFromAppW` and retried.
+8. Registration is per user. Duplicate identities can appear; keep the highest
    version (`Store::RebuildMatches`).
 
 ## Error hints (`pkg::HintFor`)

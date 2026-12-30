@@ -125,6 +125,22 @@ svc::StoreSnapshot MakeSnapshot(const core::Catalog& cat) {
     job(2, "Celeste Classic", svc::JobStage::Failed, 0.0, 0, 0, "Not enough space on the console (ERROR_DISK_FULL)");
     job(3, "Ymir", svc::JobStage::Installing, 0.62, 0, 0, "Ymir_0.4.4.1440_x64.msix");
     job(4, "Azahar", svc::JobStage::Downloading, 0.41, 61ull << 20, 148ull << 20, "Azahar_0.2126.2.1.msix");
+    job(5, "GZDoom", svc::JobStage::Cancelled, 0.0, 0, 0, "Cancelled");
+
+    // A newer release of this app, so the update badge / Settings / About states show.
+    s.self.state = svc::SelfUpdate::State::Available;
+    s.self.current = "0.1.0.0";
+    s.self.latest = "0.2.0.0";
+
+    // Fake USB scan results.
+    s.scannedLocal = true;
+    auto file = [&](const wchar_t* path, const char* name, const char* where, uint64_t mb) {
+        s.localPackages.push_back({path, name, where, mb << 20});
+    };
+    file(L"E:\\Homebrew\\Ymir_0.4.4.1440_x64.msix", "Ymir_0.4.4.1440_x64.msix", "E:\\Homebrew", 38);
+    file(L"E:\\Homebrew\\RetroArch-UWP_1.22.2_x64.zip", "RetroArch-UWP_1.22.2_x64.zip", "E:\\Homebrew", 412);
+    file(L"D:\\DevelopmentFiles\\gopher64_1.2.6.925_x64.msixbundle", "gopher64_1.2.6.925_x64.msixbundle",
+         "D:\\DevelopmentFiles", 61);
     return s;
 }
 
@@ -209,6 +225,10 @@ int wmain(int argc, wchar_t** argv) {
         {"06-downloads.png", {A::NextBlade, A::NextBlade}},
         {"07-settings.png", {A::NextBlade, A::NextBlade, A::NextBlade}},
         {"08-about.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::NextBlade}},
+        {"09-install-url.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Right, A::Right, A::Down}},
+        {"10-install-usb.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Down, A::Accept, A::Down}},
+        {"11-installed-details.png", {A::NextBlade, A::Down, A::Menu}},
+        {"12-installed-confirm-uninstall.png", {A::NextBlade, A::Search}},
     };
 
     // Warm the image cache once (all art the scenes can show).

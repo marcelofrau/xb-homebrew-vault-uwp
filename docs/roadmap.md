@@ -27,22 +27,23 @@ Dev Mode, launched from the Dev Home tile with no debugger attached.**
   - App mode (~1 GB) is enough with ~150 cached textures (`TextureCache::kMaxSide = 640`).
   - `AppListEntry::LaunchAsync` and `Launcher::LaunchUriAsync` work from where we call them (worker / UI thread).
 - [ ] Install a real catalog app end to end (e.g. Azahar `.msix`, Celeste Classic `.zip`), launch it, uninstall it.
-- [ ] Load `package-overrides.json` (same file as desktop) before name matching.
-- [ ] Self-update guard: detect our own family name before `ForceApplicationShutdown`.
-- [ ] Cancel a running download (B on the Downloads blade). Scroll long Downloads lists.
+- [x] Load `package-overrides.json` (same file as desktop, 24 h cache) before name matching. *(code done, untested on console)*
+- [x] Self-update: GitHub release check, deferred registration, restart ([self-update.md](self-update.md)). *(code done, untested on console)*
+- [x] Cancel a download (X), clear finished (Y), scrolling Downloads list, update all (View in Installed, Settings).
+- [ ] Verify on a console: deferred registration + `RequestRestartAsync`, install in place from USB vs the copy-to-staging fallback.
 - [ ] Motion: blade slide (420 ms, `cubic-bezier(.22,.68,.2,1)`) and page-enter (380 ms) from the reference.
 
 ## M2: resolvers and search
 
-- [ ] GitHub fallbacks: `/releases?per_page=1` on 404, `expanded_assets` scrape on 403/429 (`UrlResolverService.cs:199-239`).
-- [ ] GoFile, Google Drive, OneDrive and the generic resolver ([catalog.md](catalog.md#resolvers)).
+- [x] GitHub fallbacks, GoFile, Google Drive, OneDrive and the generic resolver, ported from desktop ([catalog.md](catalog.md#resolvers)). *(untested on console)*
 - [ ] Search on Y: on-screen keyboard via `CoreTextEditContext` / `InputPane` (prior art: UWP-ImGui-Frontend).
 - [ ] Tab-strip scrolling when categories overflow. Optional GitHub stars (24 h cache, 60 req/h limit).
 
 ## M3: install from URL and from USB
 
-- [ ] Settings > Install from URL: on-screen keyboard, `Store::InstallFromUrl`.
-- [ ] Settings > Install from USB / file: `FileOpenPicker` (UI thread) or a minimal `.msix/.appx/.zip` lister over `FindFirstFileExFromAppW` on `E:\` (no general file browser, see ADR 0002).
+- [x] Settings > Install from URL: built-in gamepad keyboard (`Ui/Keyboard`) -> `Store::InstallFromUrl`.
+- [x] Settings > Install from USB / file: parallel `FindFirstFileExFromAppW` scan of `D:\DevelopmentFiles` and `E:`..`Z:` (depth 3, packages only, `Platform/LocalFiles`), then `Store::InstallFromFile`. Falls back to copying into staging if in-place install is refused.
+- [ ] Verify both on a console (USB NTFS ACLs: `icacls E:\ /grant "*S-1-15-2-1:(OI)(CI)F" /T` may be needed, xbox-uwp-lab `docs/port-recipe.md`).
 
 ## M4: polish
 
@@ -53,6 +54,6 @@ Dev Mode, launched from the Dev Home tile with no debugger attached.**
 
 ## M5: release
 
-- [ ] GitHub Actions on `windows-2025`: build, import audit, signed `.msix` + `.cer` ZIP on `v*` tags.
+- [x] GitHub Actions on `windows-2025`: build, import audit, signed `.msix` + release ZIP on `v*` tags (`.github/workflows/release.yml`). *(not run yet)*
 - [ ] Unit tests for `Core/` (catalog parsing, asset scoring parity with desktop, version compare).
 - [ ] Submit the app to the Emulation Revival catalog.

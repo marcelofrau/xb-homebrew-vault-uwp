@@ -57,6 +57,14 @@ See [ADR 0002](docs/decisions/0002-scope.md).
    `git@github-personal:marcelofrau/xb-homebrew-vault-uwp.git`, never
    `github.com`, so it doesn't clash with the maintainer's corporate GitHub key.
 
+## UI rules (maintainer)
+
+- Gamepad first. Every on-screen action is a glyph button bound to its own pad
+  button; **buttons are never focusable** (D-pad focus only for content items and forms).
+- Don't repeat in the bottom bar what is already on screen with its glyph.
+- No modals or popups; use pages inside the current blade (details, keyboard, USB list) and inline confirmations.
+- Details in [docs/ui-design.md#gamepad-rules](docs/ui-design.md#gamepad-rules).
+
 ## Build, check, look
 
 ```powershell

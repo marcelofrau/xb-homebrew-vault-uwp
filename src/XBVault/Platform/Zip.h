@@ -17,4 +17,9 @@ struct Extracted {
 // flattening folders. Certificates, symbols and other files are skipped.
 Extracted ExtractPackages(const std::wstring& zipPath, const std::wstring& destDir);
 
+// Reads one entry (case-insensitive name, '/' separators) fully into `out`.
+// .msix/.appx/bundles are zip files, so this reads their manifests too.
+// Refuses entries larger than `maxBytes`.
+bool ReadEntry(const std::wstring& zipPath, const char* entryName, std::string& out, size_t maxBytes = 4u << 20);
+
 }  // namespace xbv::zip

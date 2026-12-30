@@ -2,6 +2,7 @@
 #include "Ui/Shell.h"
 #include "Gfx/TextureCache.h"
 #include "Platform/PackageService.h"
+#include "Platform/Paths.h"
 #include "Ui/BladeArt.h"
 #include "Ui/Strings.h"
 #include "Ui/Theme.h"
@@ -35,24 +36,29 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
     c.in = &in;
     c.dl = ImGui::GetForegroundDrawList();
     c.time = time;
-    // Overlays only take input if they were already open when the frame began, so
-    // the A press that opens one is not also handled by it.
-    const bool detailsWasOpen = m_detailsItem >= 0;
-    const bool confirmWasOpen = !m_confirmFullName.empty();
-    c.overlayOpen = detailsWasOpen || confirmWasOpen;
 
-    if (!c.overlayOpen) {
-        // Like the reference (setPage + clamp), LB/RB stop at the first/last blade.
-        if (in.Has(Action::PrevBlade)) m_blade = (std::max)(0, m_blade - 1);
-        if (in.Has(Action::NextBlade)) m_blade = (std::min)(BladeCount - 1, m_blade + 1);
+    // Sub-pages only take input from the frame after they open, so the A press
+    // that opens one is not also handled by it.
+    m_detailsLive = m_detailsItem >= 0;
+    m_keyboardLive = m_keyboard.IsOpen();
+    m_usbLive = m_usbOpen;
+
+    // Like the reference (setPage + clamp), LB/RB stop at the first/last blade.
+    if (in.Has(Action::PrevBlade)) m_blade = (std::max)(0, m_blade - 1);
+    if (in.Has(Action::NextBlade)) m_blade = (std::min)(BladeCount - 1, m_blade + 1);
+    if (m_blade != m_lastBlade) {  // leaving a blade closes its sub-pages
+        m_detailsItem = -1;
+        m_keyboard.Close();
+        m_usbOpen = false;
+        m_armedUninstall.clear();
+        m_detailsLive = m_keyboardLive = m_usbLive = false;
+        m_lastBlade = m_blade;
     }
+    if (!m_armedUninstall.empty() && time > m_armedUntil) m_armedUninstall.clear();
     {
         const auto& p = th::kPal[m_blade];
         m_pal = blade::Palette{p[0], p[1], p[2], p[3], p[4]};
     }
-    // Ease the blade slide (critically damped-ish, frame-rate independent).
-    const float dt = ImGui::GetIO().DeltaTime;
-    m_bladeAnim += (static_cast<float>(m_blade) - m_bladeAnim) * (1.0f - std::exp(-dt * 14.0f));
 
     DrawBackground(c.dl, c.time);
     Rect content{};
@@ -68,12 +74,26 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
         case About: AboutView(c); break;
         default: break;
     }
+    if (m_blade != m_lastBlade) {  // a view jumped to another blade (e.g. Install -> Downloads)
+        m_detailsItem = -1;
+        m_keyboard.Close();
+        m_usbOpen = false;
+        m_lastBlade = m_blade;
+    }
 
-    if (!c.overlayOpen) c.hints.push_back({"LB RB", T(S::HintBlade)});
-    if (m_detailsItem >= 0) DetailsOverlay(c, detailsWasOpen && !confirmWasOpen);
-    if (!m_confirmFullName.empty()) ConfirmOverlay(c, confirmWasOpen);
     DrawHints(c);
     DrawToast(c);
+}
+
+bool Shell::ArmOrConfirmUninstall(const std::string& fullName, double time) {
+    if (m_armedUninstall == fullName && time <= m_armedUntil) {
+        m_store->Uninstall(fullName);
+        m_armedUninstall.clear();
+        return true;
+    }
+    m_armedUninstall = fullName;
+    m_armedUntil = time + 4.0;
+    return false;
 }
 
 // ------------------------------------------------------------------ chrome
@@ -137,6 +157,22 @@ void Shell::DrawHeader(Ctx& c, bool gamepadConnected) {
     shadowed(m_f.display, 40.0f, ImVec2(x, y + 6.0f), IM_COL32(255, 255, 255, 170), "/");
     x += 34.0f;
     shadowed(m_f.display, 40.0f, ImVec2(x, y + 6.0f), OnBar(), T(kBladeNames[m_blade]));
+
+    // Self-update badge next to the section title.
+    {
+        const auto st = c.snap->self.state;
+        const char* badge = st == svc::SelfUpdate::State::Available        ? T(S::SelfAvailable)
+                            : st == svc::SelfUpdate::State::ReadyToRestart ? T(S::SelfReady)
+                            : st == svc::SelfUpdate::State::Installing     ? T(S::SelfInstalling)
+                                                                           : nullptr;
+        if (badge) {
+            x += draw::Measure(m_f.display, 40.0f, T(kBladeNames[m_blade])).x + 28.0f;
+            std::string text = badge;
+            if (st == svc::SelfUpdate::State::Available) text += "  v" + c.snap->self.latest;
+            draw::Pill(dl, m_f.displayBold, th::kFontSmall, ImVec2(x, y + 14.0f), IM_COL32(255, 255, 255, 0xD8), m_pal.dark,
+                       text.c_str());
+        }
+    }
 
     char line[96];
     const double gb = static_cast<double>(c.snap->stagingFreeBytes) / (1024.0 * 1024.0 * 1024.0);
@@ -202,7 +238,7 @@ void Shell::DrawHints(Ctx& c) {
                     m_blade < BladeCount - 1 ? OnBar() : IM_COL32(255, 255, 255, 90));
 
         // Right: one dot per blade in its color.
-        float dx = th::kWidth - th::kSafeX - BladeCount * 30.0f;
+        float dx = th::kWidth - th::kSafeX - static_cast<float>(BladeCount) * 30.0f;
         for (int i = 0; i < BladeCount; ++i, dx += 30.0f) {
             const ImVec2 p(dx + 15.0f, y + 20.0f);
             if (i == m_blade) {
@@ -238,85 +274,76 @@ void Shell::OpenGitHub(const svc::StoreSnapshot& snap, int itemIndex) {
     if (!url.empty()) pkg::OpenUri(url);
 }
 
-// ------------------------------------------------------------------ overlays
+// ------------------------------------------------------------------ in-blade sub-pages
 
-void Shell::DetailsOverlay(Ctx& c, bool acceptInput) {
+void Shell::DetailsPage(Ctx& c) {
     const auto& snap = *c.snap;
     if (m_detailsItem < 0 || static_cast<size_t>(m_detailsItem) >= snap.catalog.items.size()) {
         m_detailsItem = -1;
         return;
     }
     const auto& item = snap.catalog.items[static_cast<size_t>(m_detailsItem)];
+    const auto state = snap.StateOf(static_cast<size_t>(m_detailsItem));
     const core::InstalledPackage* inst = snap.InstalledFor(static_cast<size_t>(m_detailsItem));
+    const bool busy = snap.HasActiveJobFor(item.id);
+    const bool armed = inst && m_armedUninstall == inst->fullName;
+    const std::string repo = item.GitHubRepo();
+    const bool hasPage = !repo.empty() || !item.pageUrl.empty();
 
-    // Buttons: primary (Install/Update/Installed), Launch, Uninstall, Close.
-    struct Btn {
-        const char* label;
-        bool enabled;
-    };
-    const Btn buttons[] = {
-        {PrimaryActionLabel(snap, m_detailsItem), snap.StateOf(static_cast<size_t>(m_detailsItem)) != core::InstallState::Installed &&
-                                                      !snap.HasActiveJobFor(item.id)},
-        {T(S::Launch), inst != nullptr},
-        {T(S::Uninstall), inst != nullptr},
-        {T(S::Close), true},
-    };
-    constexpr int kButtons = 4;
-
-    if (acceptInput) {
+    // Every action has its own button; nothing here takes focus.
+    if (m_detailsLive) {
         const auto& in = *c.in;
-        if (in.Has(Action::Left)) m_detailsButton = (m_detailsButton + kButtons - 1) % kButtons;
-        if (in.Has(Action::Right)) m_detailsButton = (m_detailsButton + 1) % kButtons;
-        if (in.Has(Action::Secondary)) OpenGitHub(snap, m_detailsItem);
         if (in.Has(Action::Back)) {
-            m_detailsItem = -1;
-            return;
+            if (armed) m_armedUninstall.clear();
+            else { m_detailsItem = -1; return; }
         }
-        if (in.Has(Action::Accept) && buttons[m_detailsButton].enabled) {
-            switch (m_detailsButton) {
-                case 0: PrimaryAction(snap, m_detailsItem); break;
-                case 1: m_store->Launch(inst->familyName); break;
-                case 2:
-                    m_confirmFullName = inst->fullName;
-                    m_confirmButton = 1;
-                    break;
-                case 3: m_detailsItem = -1; return;
-            }
-        }
+        if (in.Has(Action::Accept) && !busy) PrimaryAction(snap, m_detailsItem);
+        if (in.Has(Action::Secondary) && inst && state == core::InstallState::UpdateAvailable) m_store->Launch(inst->familyName);
+        if (in.Has(Action::Search) && inst) ArmOrConfirmUninstall(inst->fullName, c.time);
+        if (in.Has(Action::Menu) && hasPage) OpenGitHub(snap, m_detailsItem);
     }
 
     ImDrawList* dl = c.dl;
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(th::kWidth, th::kHeight), IM_COL32(0, 0, 0, 170));
-    const Rect box{ImVec2(260, 150), ImVec2(1660, 900)};
-    dl->AddRectFilled(box.min, box.max, th::kPanelHi, 20.0f);
-    dl->AddRect(box.min, box.max, th::kStroke, 20.0f, 2.0f, 0);
-
-    const Rect art{ImVec2(box.min.x + 40, box.min.y + 40), ImVec2(box.min.x + 480, box.min.y + 400)};
-    ItemArt(c, m_detailsItem, art, 16.0f, ImDrawFlags_RoundAll, /*showcase=*/true);
-
-    const float tx = art.max.x + 40.0f, tw = box.max.x - 40.0f - tx;
-    float y = art.min.y;
-    draw::Text(dl, m_f.displayBold, th::kFontHero, ImVec2(tx, y), th::kText, item.title.c_str(), tw);
-    y += 54.0f;
+    const Rect& a = c.area;
+    // Header: title, meta, state.
+    draw::Text(dl, m_f.displayBold, th::kFontHero + 4, a.min, Ink(), item.title.c_str(), a.W() - 360);
     std::string meta = item.category;
     if (!item.version.empty()) meta += "  ·  v" + item.version;
-    const std::string repo = item.GitHubRepo();
     if (!repo.empty()) meta += "  ·  " + repo;
-    draw::Text(dl, m_f.mono, th::kFontBody, ImVec2(tx, y), th::kTextMuted, meta.c_str(), tw);
-    y += 40.0f;
-    if (!item.compatibility.empty()) {
-        const std::string compat = std::string(T(S::Compatibility)) + ": " + item.compatibility;
-        draw::Text(dl, m_f.body, th::kFontSmall, ImVec2(tx, y), th::kTextMuted, compat.c_str(), tw);
-        y += 32.0f;
-    }
+    draw::Text(dl, m_f.mono, th::kFontBody, ImVec2(a.min.x, a.min.y + 58), InkMuted(), meta.c_str(), a.W());
     if (inst) {
-        const std::string v = std::string(T(S::Installed)) + ": v" + inst->version.ToString();
-        draw::Pill(dl, m_f.displayBold, th::kFontSmall, ImVec2(tx, y), WithAlpha(th::kSuccess, 200), th::kText, v.c_str());
-        y += 44.0f;
+        const std::string v = std::string(state == core::InstallState::UpdateAvailable ? T(S::UpdateAvailable) : T(S::Installed)) +
+                              "  ·  v" + inst->version.ToString();
+        const float w = draw::PillWidth(m_f.displayBold, th::kFontSmall, v.c_str());
+        draw::Pill(dl, m_f.displayBold, th::kFontSmall, ImVec2(a.max.x - w, a.min.y + 8), m_pal.dark, IM_COL32(255, 255, 255, 255),
+                   v.c_str());
     }
-    y += 8.0f;
-    y += draw::Paragraph(dl, m_f.body, th::kFontBody, ImVec2(tx, y), th::kText, item.description.c_str(), tw, 6) + 20.0f;
 
+    // Left: art + readout. Right: description, compatibility, people.
+    const float top = a.min.y + 110.0f;
+    const Rect art{ImVec2(a.min.x, top), ImVec2(a.min.x + 440, top + 330)};
+    ItemArt(c, m_detailsItem, art, 16.0f, ImDrawFlags_RoundAll, /*showcase=*/true);
+    struct Fact {
+        const char* key;
+        std::string value;
+    };
+    const Fact facts[] = {
+        {T(S::Version), item.version.empty() ? "-" : item.version},
+        {T(S::Released), item.releaseDate.empty() ? "-" : item.releaseDate},
+        {T(S::FirstRelease), item.firstReleaseDate.empty() ? "-" : item.firstReleaseDate},
+        {T(S::Compatibility), item.compatibility.empty() ? "-" : item.compatibility},
+    };
+    float fy = art.max.y + 22.0f;
+    for (const Fact& f : facts) {
+        dl->AddText(m_f.displayBold, th::kFontSmall - 2, ImVec2(art.min.x, fy), InkMuted(), f.key);
+        draw::Text(dl, m_f.mono, th::kFontSmall, ImVec2(art.min.x + 170.0f, fy - 1.0f), Ink(), f.value.c_str(), art.W() - 170.0f);
+        dl->AddLine(ImVec2(art.min.x, fy + 30.0f), ImVec2(art.max.x, fy + 30.0f), (Ink() & ~IM_COL32_A_MASK) | (0x30u << IM_COL32_A_SHIFT), 1.0f);
+        fy += 38.0f;
+    }
+
+    const float tx = art.max.x + 40.0f, tw = a.max.x - tx;
+    float y = top;
+    y += draw::Paragraph(dl, m_f.body, th::kFontBody + 2, ImVec2(tx, y), Ink(), item.description.c_str(), tw, 6) + 24.0f;
     std::string people;
     for (const auto& p : item.contributors) {
         if (!people.empty()) people += ", ";
@@ -324,90 +351,97 @@ void Shell::DetailsOverlay(Ctx& c, bool acceptInput) {
     }
     if (!people.empty()) {
         const std::string line = std::string(T(S::Contributors)) + ": " + people;
-        draw::Paragraph(dl, m_f.body, th::kFontSmall, ImVec2(tx, y), th::kTextMuted, line.c_str(), tw, 2);
+        y += draw::Paragraph(dl, m_f.body, th::kFontSmall, ImVec2(tx, y), InkMuted(), line.c_str(), tw, 3) + 16.0f;
     }
-
-    // "Vault readout": key facts in a mono grid under the art.
-    {
-        struct Fact {
-            const char* key;
-            std::string value;
-        };
-        const Fact facts[] = {
-            {T(S::Version), item.version.empty() ? "-" : item.version},
-            {T(S::Released), item.releaseDate.empty() ? "-" : item.releaseDate},
-            {T(S::FirstRelease), item.firstReleaseDate.empty() ? "-" : item.firstReleaseDate},
-            {T(S::Source), item.GitHubRepo().empty() ? "-" : "github.com/" + item.GitHubRepo()},
-        };
-        float fy = art.max.y + 28.0f;
-        for (const Fact& f : facts) {
-            dl->AddText(m_f.displayBold, th::kFontSmall - 2, ImVec2(art.min.x, fy), th::kTextMuted, f.key);
-            draw::Text(dl, m_f.mono, th::kFontSmall, ImVec2(art.min.x + 150.0f, fy - 1.0f), th::kText, f.value.c_str(),
-                       art.W() - 150.0f);
-            dl->AddLine(ImVec2(art.min.x, fy + 30.0f), ImVec2(art.max.x, fy + 30.0f), IM_COL32(255, 255, 255, 18), 1.0f);
-            fy += 38.0f;
+    if (!item.features.empty()) {
+        for (size_t i = 0; i < item.features.size() && i < 4; ++i) {
+            const std::string line = "•  " + item.features[i];
+            draw::Text(dl, m_f.body, th::kFontSmall, ImVec2(tx, y), Ink(), line.c_str(), tw);
+            y += 30.0f;
         }
     }
-    if (!item.setupGuideUrl.empty()) {
-        draw::Pill(dl, m_f.displayBold, th::kFontSmall, ImVec2(tx, box.max.y - 160.0f), IM_COL32(30, 70, 100, 255), th::kText,
-                   "Setup guide available  ·  X opens GitHub");
-    }
 
-    // Button row.
-    float bx = box.min.x + 40.0f;
-    const float by = box.max.y - 100.0f;
-    for (int i = 0; i < kButtons; ++i) {
-        const ImVec2 ts = draw::Measure(m_f.displayBold, th::kFontBody, buttons[i].label);
-        const Rect r{ImVec2(bx, by), ImVec2(bx + ts.x + 56.0f, by + 60.0f)};
-        const ImU32 bg = !buttons[i].enabled ? IM_COL32(60, 70, 80, 200)
-                         : i == 0            ? th::kAccent
-                         : i == 2            ? WithAlpha(th::kDanger, 220)
-                                             : IM_COL32(50, 80, 100, 255);
-        dl->AddRectFilled(r.min, r.max, bg, 10.0f);
-        dl->AddText(m_f.displayBold, th::kFontBody, ImVec2(r.min.x + 28.0f, r.min.y + 16.0f),
-                    buttons[i].enabled ? th::kText : th::kTextMuted, buttons[i].label);
-        if (i == m_detailsButton) draw::FocusRing(dl, r, 10.0f, c.time);
-        bx = r.max.x + 24.0f;
-    }
+    // Action row (bottom of the page): glyph buttons, no focus.
+    float bx = a.min.x;
+    const float by = a.max.y - 60.0f;
+    auto button = [&](const char* glyph, const std::string& label, bool primary, bool enabled = true, ImU32 ink = 0) {
+        bx += blade::ActionButton(dl, m_f.bodyBold, m_f.displayBold, th::kFontBody + 2, ImVec2(bx, by), glyph, label.c_str(),
+                                  ink ? ink : Ink(), primary, enabled) + 34.0f;
+    };
+    const char* primary = PrimaryActionLabel(snap, m_detailsItem);
+    if (state == core::InstallState::Installed && !busy) primary = T(S::Launch);
+    button("A", primary, true, !busy);
+    if (inst && state == core::InstallState::UpdateAvailable) button("X", T(S::Launch), false);
+    if (inst) button("Y", armed ? T(S::ConfirmUninstall) : T(S::Uninstall), false, true, armed ? IM_COL32(0x9a, 0x1e, 0x12, 255) : 0);
+    if (hasPage) button("Menu", T(S::HintGitHub), false);
 
-    c.hints = {{"A", T(S::HintSelect)}, {"B", T(S::HintBack)}, {"X", T(S::HintGitHub)}};
+    c.hints = {{"B", T(S::HintBack)}};
 }
 
-void Shell::ConfirmOverlay(Ctx& c, bool acceptInput) {
-    input::Actions none;
-    const auto& in = acceptInput ? *c.in : none;
-    if (in.Has(Action::Left) || in.Has(Action::Right)) m_confirmButton ^= 1;
-    if (in.Has(Action::Back)) {
-        m_confirmFullName.clear();
-        return;
-    }
-    if (in.Has(Action::Accept)) {
-        if (m_confirmButton == 0) {
-            m_store->Uninstall(m_confirmFullName);
-            m_detailsItem = -1;
+void Shell::UsbPage(Ctx& c) {
+    const auto& snap = *c.snap;
+    const auto& list = snap.localPackages;
+    const int n = static_cast<int>(list.size());
+    if (m_usbLive) {
+        const auto& in = *c.in;
+        if (in.Has(Action::Back)) {
+            m_usbOpen = false;
+            return;
         }
-        m_confirmFullName.clear();
-        return;
+        if (in.Has(Action::Up)) m_usbIndex = (std::max)(0, m_usbIndex - 1);
+        if (in.Has(Action::Down)) m_usbIndex = (std::min)((std::max)(0, n - 1), m_usbIndex + 1);
+        if (in.Has(Action::Secondary) && !snap.scanningLocal) m_store->ScanLocalPackages();
+        if (in.Has(Action::Accept) && n > 0 && !snap.scanningLocal) {
+            m_store->InstallFromFile(list[static_cast<size_t>(m_usbIndex)].path);
+            m_usbOpen = false;
+            m_blade = Downloads;
+            return;
+        }
     }
+    m_usbIndex = (std::clamp)(m_usbIndex, 0, (std::max)(0, n - 1));
 
     ImDrawList* dl = c.dl;
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(th::kWidth, th::kHeight), IM_COL32(0, 0, 0, 150));
-    const Rect box{ImVec2(660, 380), ImVec2(1260, 660)};
-    dl->AddRectFilled(box.min, box.max, th::kPanelHi, 18.0f);
-    dl->AddRect(box.min, box.max, th::kDanger, 18.0f, 2.0f, 0);
-    dl->AddText(m_f.displayBold, th::kFontHeading, ImVec2(box.min.x + 40, box.min.y + 40), th::kText, T(S::ConfirmUninstall));
-    draw::Text(dl, m_f.body, th::kFontSmall, ImVec2(box.min.x + 40, box.min.y + 90), th::kTextMuted,
-               m_confirmFullName.c_str(), box.W() - 80);
+    const Rect& a = c.area;
+    dl->AddText(m_f.displayBold, th::kFontHeading, a.min, Ink(), T(S::UsbTitle));
+    const float rw = blade::ActionButtonWidth(m_f.bodyBold, m_f.displayBold, th::kFontBody, "X", T(S::Rescan));
+    blade::ActionButton(dl, m_f.bodyBold, m_f.displayBold, th::kFontBody, ImVec2(a.max.x - rw, a.min.y - 4), "X", T(S::Rescan),
+                        Ink(), false, !snap.scanningLocal);
 
-    const char* labels[] = {T(S::Yes), T(S::No)};
-    for (int i = 0; i < 2; ++i) {
-        const Rect r{ImVec2(box.min.x + 40 + i * 200.0f, box.max.y - 100), ImVec2(box.min.x + 220 + i * 200.0f, box.max.y - 40)};
-        dl->AddRectFilled(r.min, r.max, i == 0 ? WithAlpha(th::kDanger, 220) : IM_COL32(50, 80, 100, 255), 10.0f);
-        const ImVec2 ts = draw::Measure(m_f.displayBold, th::kFontBody, labels[i]);
-        dl->AddText(m_f.displayBold, th::kFontBody, ImVec2(r.Center().x - ts.x * 0.5f, r.Center().y - ts.y * 0.5f), th::kText, labels[i]);
-        if (i == m_confirmButton) draw::FocusRing(dl, r, 10.0f, c.time);
+    const Rect area{ImVec2(a.min.x, a.min.y + 60), a.max};
+    if (snap.scanningLocal || (!snap.scannedLocal && n == 0)) {
+        dl->AddText(m_f.body, th::kFontBody, area.min, Ink(), T(S::UsbScanning));
+    } else if (n == 0) {
+        draw::Paragraph(dl, m_f.body, th::kFontBody, area.min, Ink(), T(S::UsbNone), area.W(), 3);
+    } else {
+        const float rowH = 84.0f, gap = 8.0f;
+        const float itemY = m_usbIndex * (rowH + gap);
+        float target = m_usbScroll;
+        if (itemY < target) target = itemY;
+        if (itemY + rowH > target + area.H()) target = itemY + rowH - area.H();
+        m_usbScroll += (target - m_usbScroll) * (1.0f - std::exp(-ImGui::GetIO().DeltaTime * 16.0f));
+        dl->PushClipRect(area.min, area.max, true);
+        for (int i = 0; i < n; ++i) {
+            const float y = area.min.y + i * (rowH + gap) - m_usbScroll;
+            if (y > area.max.y || y + rowH < area.min.y) continue;
+            const auto& f = list[static_cast<size_t>(i)];
+            const Rect r{ImVec2(area.min.x, y), ImVec2(area.max.x, y + rowH)};
+            const bool focused = i == m_usbIndex;
+            dl->AddRectFilled(r.min, r.max, IM_COL32(255, 255, 255, 0x1c), 12.0f);
+            if (focused) blade::Selection(dl, r, 12.0f);
+            draw::Text(dl, m_f.displayBold, th::kFontHeading - 2, ImVec2(r.min.x + 20, r.min.y + 10), Ink(), f.name.c_str(), r.W() - 420);
+            char size[32];
+            snprintf(size, sizeof(size), "%.1f MB", static_cast<double>(f.size) / (1024.0 * 1024.0));
+            const std::string where = f.where + "  ·  " + size;
+            draw::Text(dl, m_f.mono, th::kFontSmall, ImVec2(r.min.x + 20, r.min.y + 48), InkMuted(), where.c_str(), r.W() - 420);
+            if (focused) {
+                const float bw = blade::ActionButtonWidth(m_f.bodyBold, m_f.displayBold, th::kFontBody, "A", T(S::Install));
+                blade::ActionButton(dl, m_f.bodyBold, m_f.displayBold, th::kFontBody, ImVec2(r.max.x - bw - 20, r.min.y + 22), "A",
+                                    T(S::Install), Ink());
+            }
+        }
+        dl->PopClipRect();
     }
-    c.hints = {{"A", T(S::HintSelect)}, {"B", T(S::HintBack)}};
+    c.hints = {{"B", T(S::HintBack)}};
 }
 
 }  // namespace xbv::ui

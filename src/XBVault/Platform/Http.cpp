@@ -20,13 +20,13 @@ namespace xbv::net {
 
 namespace {
 
-HttpClient MakeClient() {
+HttpClient MakeClient(const std::string& userAgent = {}) {
     HttpBaseProtocolFilter filter;
     filter.AllowAutoRedirect(true);
     // The catalog and GitHub API change often; never serve them from the WinINet cache.
     filter.CacheControl().ReadBehavior(HttpCacheReadBehavior::MostRecent);
     HttpClient client(filter);
-    client.DefaultRequestHeaders().UserAgent().TryParseAdd(paths::ToWide(UserAgent()));
+    client.DefaultRequestHeaders().UserAgent().TryParseAdd(paths::ToWide(userAgent.empty() ? UserAgent() : userAgent));
     return client;
 }
 
@@ -54,12 +54,22 @@ const std::string& UserAgent() {
     return ua;
 }
 
-Response GetString(const std::string& url, const Headers& headers) {
+bool IsTextual(const std::string& contentType) {
+    if (contentType.empty()) return true;
+    for (const char* t : {"text", "html", "json", "xml"})
+        if (contentType.find(t) != std::string::npos) return true;
+    return false;
+}
+
+Response GetString(const std::string& url, const Headers& headers, const std::string& userAgent, bool textOnly) {
     Response out;
     try {
-        HttpClient client = MakeClient();
-        HttpResponseMessage resp = client.SendRequestAsync(MakeRequest(url, headers)).get();
+        HttpClient client = MakeClient(userAgent);
+        HttpResponseMessage resp =
+            textOnly ? client.SendRequestAsync(MakeRequest(url, headers), HttpCompletionOption::ResponseHeadersRead).get()
+                     : client.SendRequestAsync(MakeRequest(url, headers)).get();
         FillMeta(resp, out);
+        if (textOnly && !IsTextual(out.contentType)) return out;
         IBuffer buf = resp.Content().ReadAsBufferAsync().get();
         out.body.assign(reinterpret_cast<const char*>(buf.data()), buf.Length());
     } catch (const hresult_error& e) {
@@ -71,11 +81,11 @@ Response GetString(const std::string& url, const Headers& headers) {
 }
 
 Response DownloadToFile(const std::string& url, const std::wstring& path, const Progress& progress,
-                        const Headers& headers) {
+                        const Headers& headers, const std::string& userAgent) {
     Response out;
     FILE* f = nullptr;
     try {
-        HttpClient client = MakeClient();
+        HttpClient client = MakeClient(userAgent);
         HttpResponseMessage resp =
             client.SendRequestAsync(MakeRequest(url, headers), HttpCompletionOption::ResponseHeadersRead).get();
         FillMeta(resp, out);

@@ -1,0 +1,51 @@
+# Builds the signed MSIX on every push/PR; on a v* tag also publishes the
+# release ZIP that the in-app self-update downloads (docs/self-update.md).
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+
+      # Tag v0.2.0 -> version.txt 0.2.0 and build number = run number, so every
+      # release has a strictly higher 4-part version than the last.
+      - name: Set version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = '${{ github.ref_name }}'.TrimStart('v')
+          $parts = $v.Split('.')
+          Set-Content -NoNewline version.txt ($parts[0..2] -join '.')
+          Set-Content -NoNewline src/XBVault/build_number.txt '${{ github.run_number }}'
+
+      # Ephemeral self-signed cert. The subject must stay "CN=XBHomebrewVault Dev"
+      # (manifest Publisher); Dev Mode installs it without prior trust.
+      - name: Build
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/build.ps1 -Configuration Release
+
+      - name: Package release zip
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/package-release.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: XBHomebrewVault-UWP
+          path: out/dist/*.zip
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/dist/*.zip
+          generate_release_notes: true

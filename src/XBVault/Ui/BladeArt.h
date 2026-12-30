@@ -47,6 +47,15 @@ void Selection(ImDrawList* dl, const draw::Rect& r, float rounding);
 // (A green, B red, X blue, Y yellow). Returns the width used.
 float FaceButton(ImDrawList* dl, ImFont* font, ImVec2 pos, float size, char button, float alpha = 1.0f);
 
+// On-screen action = its gamepad glyph + a label. Never focusable: the glyph's
+// button triggers it (docs/ui-design.md#gamepad-rules). `glyph` is "A"/"B"/"X"/"Y"
+// (face button) or a chip label ("Menu", "View", "LT", ...). `primary` adds the
+// glossy pill used for the main action of a page. Returns the width used.
+float ActionButton(ImDrawList* dl, ImFont* glyphFont, ImFont* labelFont, float labelSize, ImVec2 pos, const char* glyph,
+                   const char* label, ImU32 ink, bool primary = false, bool enabled = true);
+float ActionButtonWidth(ImFont* glyphFont, ImFont* labelFont, float labelSize, const char* glyph, const char* label,
+                        bool primary = false);
+
 // LB / RB style chip: 1 px #ffffff50 border, 6 px radius.
 float Chip(ImDrawList* dl, ImFont* font, float fontSize, ImVec2 pos, const char* text, ImU32 textCol);
 

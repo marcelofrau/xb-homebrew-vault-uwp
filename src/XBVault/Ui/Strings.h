@@ -13,7 +13,10 @@ enum class S {
     Installed, UpdateAvailable, Experimental, Active,
     HintSelect, HintBack, HintGitHub, HintSearch, HintCategory, HintBlade,
     LoadingCatalog, OfflineCatalog, CatalogError, NoInstalled, NoJobs, Free, Gamepad, NoGamepad,
-    StageQueued, StageResolving, StageDownloading, StageExtracting, StageInstalling, StageDone, StageFailed,
+    StageQueued, StageResolving, StageDownloading, StageExtracting, StageInstalling, StageDone, StageFailed, StageCancelled,
+    Cancel, ClearFinished, UpdateAll,
+    SelfCheck, SelfChecking, SelfUpToDate, SelfAvailable, SelfInstalling, SelfReady, SelfFailed, SelfUpdateNow, RestartNow,
+    UsbTitle, UsbScanning, UsbNone, Rescan, UrlTitle, KbShift, KbCursor, KbDone, KbCancel, KbBackspace,
     SetRefresh, SetClearCache, SetInstallUrl, SetInstallFile, ComingSoon,
     ConfirmUninstall, Yes, No, Version, Released, FirstRelease, Source, Compatibility, Contributors,
     Count

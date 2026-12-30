@@ -27,11 +27,16 @@ struct Response {
 // Return false to cancel.
 using Progress = std::function<bool(uint64_t done, uint64_t total)>;
 
-Response GetString(const std::string& url, const Headers& headers = {});
+// `userAgent` overrides the default User-Agent (empty = default). `textOnly` sends the request with
+// ResponseHeadersRead and only reads the body when the content type is empty/text/html/json/xml, so
+// probing a link that turns out to be a big binary never buffers it (status, finalUrl, fileName are
+// filled either way).
+Response GetString(const std::string& url, const Headers& headers = {}, const std::string& userAgent = {},
+                   bool textOnly = false);
 
 // Streams the body to `path` (overwrites). Never buffers the whole file in RAM.
 Response DownloadToFile(const std::string& url, const std::wstring& path, const Progress& progress,
-                        const Headers& headers = {});
+                        const Headers& headers = {}, const std::string& userAgent = {});
 
 const std::string& UserAgent();
 

@@ -12,7 +12,7 @@ description: >-
 Draw) off-screen at 1920x1080. It uses the live Emulation Revival catalog (the
 last copy is cached at `out/preview/catalog.json`), fake installed apps (two
 installed, one with an update) and fake jobs (done, failed, installing,
-downloading), and drives the UI with scripted gamepad actions.
+downloading, cancelled), a pending self-update and fake USB files, and drives the UI with scripted gamepad actions.
 
 ## Run
 
@@ -32,6 +32,10 @@ Scenes (`tools/ui-preview/main.cpp`, `scenes`):
 | `06-downloads.png` | RB, RB |
 | `07-settings.png` | RB x3 |
 | `08-about.png` | RB x4 |
+| `09-install-url.png` | Settings > Install from URL (keyboard page) |
+| `10-install-usb.png` | Settings > Install from USB / file (package list page) |
+| `11-installed-details.png` | Installed, Down, Menu (details page inside the blade) |
+| `12-installed-confirm-uninstall.png` | Installed, Y (inline uninstall confirmation) |
 
 Check the scene scripts when blade order changes: LB/RB are clamped (no wrap).
 

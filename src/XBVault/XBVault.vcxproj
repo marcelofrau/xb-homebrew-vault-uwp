@@ -102,9 +102,13 @@
   <!-- App sources -->
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="Ui\Keyboard.h" />
+    <ClInclude Include="Platform\LocalFiles.h" />
+    <ClInclude Include="Core\PackageIdentity.h" />
     <ClInclude Include="Core\AssetClassifier.h" />
     <ClInclude Include="Core\Catalog.h" />
     <ClInclude Include="Core\Installed.h" />
+    <ClInclude Include="Core\Overrides.h" />
     <ClInclude Include="Core\Version.h" />
     <ClInclude Include="Gfx\D3D11Context.h" />
     <ClInclude Include="Gfx\TextureCache.h" />
@@ -126,9 +130,13 @@
   <ItemGroup>
     <ClCompile Include="pch.cpp"><PrecompiledHeader>Create</PrecompiledHeader></ClCompile>
     <ClCompile Include="App\App.cpp" />
+    <ClCompile Include="Ui\Keyboard.cpp" />
+    <ClCompile Include="Platform\LocalFiles.cpp" />
+    <ClCompile Include="Core\PackageIdentity.cpp" />
     <ClCompile Include="Core\AssetClassifier.cpp" />
     <ClCompile Include="Core\Catalog.cpp" />
     <ClCompile Include="Core\Installed.cpp" />
+    <ClCompile Include="Core\Overrides.cpp" />
     <ClCompile Include="Core\Version.cpp" />
     <ClCompile Include="Gfx\D3D11Context.cpp" />
     <ClCompile Include="Gfx\TextureCache.cpp" />

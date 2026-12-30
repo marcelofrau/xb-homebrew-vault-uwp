@@ -2,8 +2,8 @@
 //
 // Port target: xb-homebrew-vault XBVault/Services/UrlResolverService.cs
 // (dispatch :65-79, GitHub :88-282, GoFile :401-449, Google Drive :455-486,
-// OneDrive :492-527, generic :533-576). Implemented so far: direct links and
-// GitHub releases (latest / tag) through the REST API. See docs/catalog.md.
+// OneDrive :492-527, generic :533-576). All ported; never throws, failures come
+// back as Resolved{ok=false, error}. See docs/catalog.md.
 #pragma once
 
 #include "Core/AssetClassifier.h"

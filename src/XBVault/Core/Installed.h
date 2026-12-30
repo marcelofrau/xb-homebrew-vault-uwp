@@ -31,14 +31,16 @@ struct InstalledPackage {
 
 enum class InstallState { NotInstalled, Installed, UpdateAvailable };
 
-// Finds the catalog item for an installed package.
-//
-// TODO(M1): load package-overrides.json (same file as the desktop app:
-// raw.githubusercontent.com/marcelofrau/xb-homebrew-vault/main/XBVault/Assets/package-overrides.json,
-// AppUrls.cs:21-22) and apply packageFamilyNameOverrides / packageIdentityAliases
-// before this name heuristic. Match order on desktop: VersionCheckerService.cs:65-89.
-std::optional<size_t> MatchCatalogItem(const InstalledPackage& pkg, const Catalog& catalog);
+struct Overrides;  // Core/Overrides.h
 
-InstallState StateFor(const CatalogItem& item, const InstalledPackage* installed);
+// Finds the catalog item for an installed package. Order as on desktop
+// (VersionCheckerService.cs:65-89): exact name, identity alias, family-name / name
+// overrides, then the name heuristics. `overrides` may be null (heuristics only).
+std::optional<size_t> MatchCatalogItem(const InstalledPackage& pkg, const Catalog& catalog,
+                                       const Overrides* overrides = nullptr);
+
+// With `overrides`, the catalog version is first mapped through versionOverrides
+// (VersionCheckerService.cs:226-241) before the comparison.
+InstallState StateFor(const CatalogItem& item, const InstalledPackage* installed, const Overrides* overrides = nullptr);
 
 }  // namespace xbv::core

@@ -2,11 +2,16 @@
 #include "Services/Store.h"
 #include "Core/AssetClassifier.h"
 #include "Platform/Http.h"
+#include "Platform/LocalFiles.h"
 #include "Platform/Log.h"
 #include "Platform/PackageService.h"
 #include "Platform/Paths.h"
 #include "Platform/Zip.h"
 #include "Services/Resolver.h"
+
+#include "nlohmann/json.hpp"
+
+#include <regex>
 
 namespace xbv::svc {
 
@@ -48,6 +53,11 @@ bool WriteFileAtomic(const std::wstring& path, std::string_view data) {
 std::wstring CatalogCachePath() { return paths::LocalCache() + L"\\catalog.json"; }
 std::wstring CatalogStampPath() { return paths::LocalCache() + L"\\catalog.fetched"; }
 std::wstring StagingRoot() { return paths::TempState() + L"\\staging"; }
+std::wstring OverridesCachePath() { return paths::LocalCache() + L"\\package-overrides.json"; }
+std::wstring OverridesStampPath() { return paths::LocalCache() + L"\\package-overrides.fetched"; }
+constexpr int64_t kOverridesTtlSeconds = 24 * 60 * 60;
+
+std::string FileNameOf(const std::wstring& path) { return paths::ToUtf8(path.substr(path.find_last_of(L"\\/") + 1)); }
 
 }  // namespace
 
@@ -55,7 +65,7 @@ std::wstring StagingRoot() { return paths::TempState() + L"\\staging"; }
 
 core::InstallState StoreSnapshot::StateOf(size_t itemIndex) const {
     if (itemIndex >= catalog.items.size()) return core::InstallState::NotInstalled;
-    return core::StateFor(catalog.items[itemIndex], InstalledFor(itemIndex));
+    return core::StateFor(catalog.items[itemIndex], InstalledFor(itemIndex), overrides.get());
 }
 
 const core::InstalledPackage* StoreSnapshot::InstalledFor(size_t itemIndex) const {
@@ -65,9 +75,14 @@ const core::InstalledPackage* StoreSnapshot::InstalledFor(size_t itemIndex) cons
 }
 
 bool StoreSnapshot::HasActiveJobFor(const std::string& itemId) const {
-    return std::any_of(jobs.begin(), jobs.end(), [&](const Job& j) {
-        return j.itemId == itemId && j.stage != JobStage::Done && j.stage != JobStage::Failed;
-    });
+    return std::any_of(jobs.begin(), jobs.end(), [&](const Job& j) { return j.itemId == itemId && !IsFinished(j.stage); });
+}
+
+std::vector<int> StoreSnapshot::UpdatableItems() const {
+    std::vector<int> out;
+    for (size_t i = 0; i < catalog.items.size(); ++i)
+        if (StateOf(i) == core::InstallState::UpdateAvailable) out.push_back(static_cast<int>(i));
+    return out;
 }
 
 // ---------------------------------------------------------------- worker
@@ -122,7 +137,9 @@ void Store::Start() {
     m_jobs.Start("jobs");
     m_control.Post([this] {
         DoLoadCatalog(false);
+        DoLoadOverrides();
         DoListInstalled();
+        DoCheckSelfUpdate();
     });
 }
 
@@ -160,7 +177,7 @@ void Store::RebuildMatches(StoreSnapshot& s) const {
     s.installedToItem.assign(s.installed.size(), -1);
     s.itemToInstalled.assign(s.catalog.items.size(), -1);
     for (size_t i = 0; i < s.installed.size(); ++i) {
-        if (auto m = core::MatchCatalogItem(s.installed[i], s.catalog)) {
+        if (auto m = core::MatchCatalogItem(s.installed[i], s.catalog, s.overrides.get())) {
             s.installedToItem[i] = static_cast<int>(*m);
             // Several identities can map to one item; keep the highest version.
             int& slot = s.itemToInstalled[*m];
@@ -262,20 +279,17 @@ void Store::Install(const std::string& itemId) {
     for (const auto& it : snap->catalog.items)
         if (it.id == itemId) title = it.title;
 
-    const int id = m_nextJobId++;
-    Publish([&](StoreSnapshot& s) { s.jobs.push_back(Job{id, itemId, title}); });
+    const int id = AddJob(itemId, title);
     m_jobs.Post([this, id, itemId] { DoInstall(id, itemId, {}, {}); });
 }
 
 void Store::InstallFromUrl(const std::string& url) {
-    const int id = m_nextJobId++;
-    Publish([&](StoreSnapshot& s) { s.jobs.push_back(Job{id, {}, FileNameFromUrl(url)}); });
+    const int id = AddJob({}, FileNameFromUrl(url));
     m_jobs.Post([this, id, url] { DoInstall(id, {}, url, {}); });
 }
 
 void Store::InstallFromFile(const std::wstring& localPath) {
-    const int id = m_nextJobId++;
-    Publish([&](StoreSnapshot& s) { s.jobs.push_back(Job{id, {}, paths::ToUtf8(localPath)}); });
+    const int id = AddJob({}, FileNameOf(localPath));
     m_jobs.Post([this, id, localPath] { DoInstall(id, {}, {}, localPath); });
 }
 
@@ -291,15 +305,64 @@ void Store::UpdateJob(int jobId, const std::function<void(Job&)>& mutate, bool t
     });
 }
 
+int Store::AddJob(const std::string& itemId, const std::string& title, bool selfUpdate) {
+    const int id = m_nextJobId++;
+    Job j;
+    j.id = id;
+    j.itemId = itemId;
+    j.title = title;
+    j.selfUpdate = selfUpdate;
+    Publish([&](StoreSnapshot& s) { s.jobs.push_back(j); });
+    return id;
+}
+
+bool Store::IsCancelled(int jobId) {
+    std::lock_guard lock(m_cancelMutex);
+    return m_cancelled.count(jobId) != 0;
+}
+
+void Store::Cancel(int jobId) {
+    {
+        std::lock_guard lock(m_cancelMutex);
+        m_cancelled.insert(jobId);
+    }
+    // Queued jobs flip right away; running ones stop at the next progress tick or stage.
+    UpdateJob(jobId, [](Job& j) {
+        if (j.stage == JobStage::Queued) {
+            j.stage = JobStage::Cancelled;
+            j.message = "Cancelled";
+        }
+    });
+}
+
+void Store::ClearFinished() {
+    Publish([](StoreSnapshot& s) {
+        s.jobs.erase(std::remove_if(s.jobs.begin(), s.jobs.end(), [](const Job& j) { return IsFinished(j.stage); }),
+                     s.jobs.end());
+    });
+}
+
+void Store::UpdateAll() {
+    const auto snap = Snapshot();
+    for (int i : snap->UpdatableItems()) Install(snap->catalog.items[static_cast<size_t>(i)].id);
+}
+
 void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstring localFile) {
+    if (IsCancelled(jobId)) return;  // cancelled while queued
     const std::wstring staging = StagingRoot() + L"\\" + std::to_wstring(jobId);
-    auto fail = [&](const std::string& why) {
-        XBV_LOG_WARN("job %d failed: %s", jobId, why.c_str());
+    auto finish = [&](JobStage stage, const std::string& why) {
+        if (stage == JobStage::Failed) XBV_LOG_WARN("job %d failed: %s", jobId, why.c_str());
         UpdateJob(jobId, [&](Job& j) {
-            j.stage = JobStage::Failed;
+            j.stage = stage;
             j.message = why;
         });
         paths::RemoveTree(staging);
+    };
+    auto fail = [&](const std::string& why) { finish(JobStage::Failed, why); };
+    auto cancelled = [&] {
+        if (!IsCancelled(jobId)) return false;
+        finish(JobStage::Cancelled, "Cancelled");
+        return true;
     };
 
     // 0) Space guard before touching the disk (0x80070070 aborts mid-install otherwise).
@@ -328,6 +391,7 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
         toFetch.push_back(res.main);
         for (auto& d : res.dependencies) toFetch.push_back(std::move(d));
     }
+    if (cancelled()) return;
 
     // 2) Download into TempState\staging\<job>\.
     paths::EnsureDirectory(staging);
@@ -344,8 +408,9 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
                 j.bytesTotal = total;
                 j.progress = total ? static_cast<double>(done) / static_cast<double>(total) : 0.0;
             }, /*throttle=*/true);
-            return true;  // TODO(M1): cancel from the Downloads blade
+            return !IsCancelled(jobId);
         });
+        if (cancelled()) return;
         if (!r.ok) return fail("download failed: " + r.error);
         localFiles.push_back(dest);
     }
@@ -353,52 +418,188 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
     // 3) Unzip release archives; keep only installable files.
     std::vector<std::wstring> packages;
     for (const auto& f : localFiles) {
-        const std::string name = paths::ToUtf8(f.substr(f.find_last_of(L"\\/") + 1));
-        if (core::KindFromFileName(name) == core::PackageKind::Zip) {
+        if (core::KindFromFileName(FileNameOf(f)) == core::PackageKind::Zip) {
             UpdateJob(jobId, [](Job& j) {
                 j.stage = JobStage::Extracting;
                 j.progress = 0;
             });
-            const std::wstring outDir = staging + L"\\unzipped";
-            zip::Extracted ex = zip::ExtractPackages(f, outDir);
+            zip::Extracted ex = zip::ExtractPackages(f, staging + L"\\unzipped");
             if (!ex.ok) return fail(ex.error);
             for (auto& p : ex.files) packages.push_back(std::move(p));
         } else {
             packages.push_back(f);
         }
     }
+    if (cancelled()) return;
 
     // 4) Split main package vs dependencies with the same scorer as the desktop app.
     std::vector<core::ReleaseAsset> asAssets;
-    for (const auto& p : packages) asAssets.push_back({paths::ToUtf8(p.substr(p.find_last_of(L"\\/") + 1)), paths::ToUtf8(p), 0});
+    for (const auto& p : packages) asAssets.push_back({FileNameOf(p), paths::ToUtf8(p), 0});
     const auto main = core::SelectBestAsset(asAssets);
     if (!main) return fail("no installable package found");
     std::vector<std::wstring> deps;
     for (const auto& d : core::SelectDependencies(asAssets))
         if (d.url != main->url) deps.push_back(paths::ToWide(d.url));
+    std::wstring mainPath = paths::ToWide(main->url);
 
-    // TODO(M1): if the main package is *this* app, ForceApplicationShutdown kills us
-    // mid-install. Detect our own family name and use a deferred self-update path.
+    // 5) Self-update? Read the identity from the package itself, so it also works for
+    //    catalog entries, URLs and USB files that turn out to be this app.
+    const auto identity = pkg::ReadIdentity(mainPath);
+    const core::PackageIdentity self = pkg::CurrentIdentity();
+    const bool isSelf = identity && !self.name.empty() && identity->name == self.name;
+    if (isSelf) {
+        XBV_LOG_INFO("job %d is a self-update: %s -> %s", jobId, self.version.ToString().c_str(),
+                     identity->version.ToString().c_str());
+        UpdateJob(jobId, [](Job& j) { j.selfUpdate = true; });
+        Publish([](StoreSnapshot& s) { s.self.state = SelfUpdate::State::Installing; });
+    }
 
-    // 5) Install.
+    // 6) Install.
     UpdateJob(jobId, [&](Job& j) {
         j.stage = JobStage::Installing;
         j.progress = 0;
-        j.message = main->name;
+        j.message = identity && !identity->displayName.empty() ? identity->displayName + "  v" + identity->version.ToString()
+                                                                : main->name;
     });
-    const pkg::Result r = pkg::Install(paths::ToWide(main->url), deps, [&](double p) {
-        UpdateJob(jobId, [&](Job& j) { j.progress = p; }, /*throttle=*/true);
-    });
-    paths::RemoveTree(staging);  // always free TempState, success or not
-    if (!r.ok) return fail(r.error.empty() ? log::Format("install failed 0x%08X", static_cast<unsigned>(r.hr)) : r.error);
+    auto install = [&](const std::wstring& path) {
+        return pkg::Install(path, deps, [&](double p) { UpdateJob(jobId, [&](Job& j) { j.progress = p; }, /*throttle=*/true); },
+                            isSelf ? pkg::InstallMode::DeferIfInUse : pkg::InstallMode::ForceShutdown);
+    };
+    pkg::Result r = install(mainPath);
 
-    UpdateJob(jobId, [](Job& j) {
-        j.stage = JobStage::Done;
-        j.progress = 1.0;
-        j.message = "Installed";
-    });
+    // A file installed in place from USB may be unreadable for the deployment service:
+    // copy it into staging and retry once. (UNVERIFIED on Xbox which case applies.)
+    const bool inStaging = mainPath.rfind(StagingRoot(), 0) == 0;
+    if (!r.ok && !inStaging &&
+        (static_cast<uint32_t>(r.hr) == 0x80070005 || static_cast<uint32_t>(r.hr) == 0x80073CF0)) {
+        paths::EnsureDirectory(staging);
+        const std::wstring copy = staging + L"\\" + paths::ToWide(main->name);
+        UpdateJob(jobId, [](Job& j) { j.message = "Copying to staging..."; });
+        if (files::CopyPackageFile(mainPath, copy)) r = install(copy);
+    }
+    paths::RemoveTree(staging);  // always free TempState, success or not
+    if (!r.ok) {
+        if (isSelf) Publish([&](StoreSnapshot& s) {
+            s.self.state = SelfUpdate::State::Failed;
+            s.self.message = r.error;
+        });
+        return fail(r.error.empty() ? log::Format("install failed 0x%08X", static_cast<unsigned>(r.hr)) : r.error);
+    }
+
+    if (isSelf) {
+        Publish([&](StoreSnapshot& s) {
+            s.self.state = SelfUpdate::State::ReadyToRestart;
+            s.self.latest = identity->version.ToString();
+        });
+        finish(JobStage::Done, r.deferred ? "Update ready: restart to finish" : "Updated");
+        Toast("Update ready. Restart XB Homebrew Vault to finish.");
+        return;
+    }
+    finish(JobStage::Done, "Installed");
     DoListInstalled();
     Toast("Installed");
+}
+
+// ---------------------------------------------------------------- overrides / self-update / USB
+
+void Store::DoLoadOverrides() {
+    // Same file the desktop app uses (AppUrls.cs:21-22), cached for 24 h, stale copy if offline.
+    std::string body, stamp;
+    int64_t fetchedAt = 0;
+    const bool cached = ReadFile(OverridesCachePath(), body);
+    if (ReadFile(OverridesStampPath(), stamp)) fetchedAt = _atoi64(stamp.c_str());
+    if (!cached || NowUnix() - fetchedAt >= kOverridesTtlSeconds) {
+        const net::Response r = net::GetString(core::kOverridesUrl);
+        if (r.ok) {
+            body = r.body;
+            WriteFileAtomic(OverridesCachePath(), body);
+            WriteFileAtomic(OverridesStampPath(), std::to_string(NowUnix()));
+        } else {
+            XBV_LOG_WARN("package-overrides fetch failed: %s", r.error.c_str());
+        }
+    }
+    if (body.empty()) return;
+    auto ov = std::make_shared<core::Overrides>();
+    std::string err;
+    if (!core::ParseOverrides(body, *ov, err)) {
+        XBV_LOG_WARN("package-overrides parse failed: %s", err.c_str());
+        return;
+    }
+    Publish([&](StoreSnapshot& s) {
+        s.overrides = ov;
+        RebuildMatches(s);
+    });
+}
+
+void Store::CheckSelfUpdate() {
+    m_control.Post([this] { DoCheckSelfUpdate(); });
+}
+
+void Store::DoCheckSelfUpdate() {
+    const core::PackageIdentity self = pkg::CurrentIdentity();
+    if (self.name.empty()) return;  // no package identity (preview host)
+    Publish([&](StoreSnapshot& s) {
+        s.self.state = SelfUpdate::State::Checking;
+        s.self.current = self.version.ToString();
+    });
+
+    const std::string api = std::string("https://api.github.com/repos/") + kSelfRepo + "/releases/latest";
+    const net::Response r = net::GetString(api, {{"Accept", "application/vnd.github+json"}});
+    if (r.status == 404) {  // no release published yet
+        Publish([](StoreSnapshot& s) {
+            s.self.state = SelfUpdate::State::UpToDate;
+            s.self.message = "No releases published yet";
+        });
+        return;
+    }
+    const auto doc = nlohmann::json::parse(r.body, nullptr, false);
+    if (!r.ok || !doc.is_object()) {
+        Publish([&](StoreSnapshot& s) {
+            s.self.state = SelfUpdate::State::Failed;
+            s.self.message = r.ok ? "unexpected GitHub response" : r.error;
+        });
+        return;
+    }
+    const std::string tag = doc.value("tag_name", "");
+    auto latest = core::Version::Parse(tag);
+    // CI names the asset XBHomebrewVault-UWP_<a.b.c.d>_x64.zip; its 4-part version is
+    // more precise than the tag (v0.2.0), so prefer it when present.
+    if (doc.contains("assets") && doc["assets"].is_array()) {
+        static const std::regex verRe(R"(_(\d+\.\d+\.\d+\.\d+)_)");
+        for (const auto& asset : doc["assets"]) {
+            const std::string name = asset.value("name", "");
+            std::smatch m;
+            if (std::regex_search(name, m, verRe))
+                if (auto v = core::Version::Parse(m[1].str()); v && (!latest || *latest < *v)) latest = v;
+        }
+    }
+    Publish([&](StoreSnapshot& s) {
+        s.self.releaseUrl = doc.value("html_url", "");
+        s.self.latest = latest ? latest->ToString() : tag;
+        s.self.state = latest && self.version < *latest ? SelfUpdate::State::Available : SelfUpdate::State::UpToDate;
+        s.self.message.clear();
+    });
+    XBV_LOG_INFO("self-update: running %s, latest %s", self.version.ToString().c_str(), tag.c_str());
+}
+
+void Store::InstallSelfUpdate() {
+    const auto snap = Snapshot();
+    if (snap->self.state != SelfUpdate::State::Available) return;
+    const std::string url = std::string("https://github.com/") + kSelfRepo + "/releases/latest";
+    const int id = AddJob({}, "XB Homebrew Vault " + snap->self.latest, /*selfUpdate=*/true);
+    m_jobs.Post([this, id, url] { DoInstall(id, {}, url, {}); });
+}
+
+void Store::ScanLocalPackages() {
+    Publish([](StoreSnapshot& s) { s.scanningLocal = true; });
+    m_control.Post([this] {
+        auto found = files::FindPackageFiles();
+        Publish([&](StoreSnapshot& s) {
+            s.localPackages = std::move(found);
+            s.scanningLocal = false;
+            s.scannedLocal = true;
+        });
+    });
 }
 
 void Store::Uninstall(const std::string& fullName) {

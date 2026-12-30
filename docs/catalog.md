@@ -30,17 +30,17 @@ the GitHub API (roadmap M2).
 
 ## Resolvers
 
-Port target: `XBVault/Services/UrlResolverService.cs`. Status in `Services/Resolver.cpp`:
+Port target: `XBVault/Services/UrlResolverService.cs`. Status in `Services/Resolver.cpp`. Failures return `ok=false` instead of the desktop's "fall back to the original URL"; OneDrive reads the final URL (Windows.Web.Http follows redirects) instead of the first `Location`:
 
 | Kind | Desktop algorithm | Ours |
 | --- | --- | --- |
 | Direct file | extension in `.appx .appxbundle .msix .msixbundle .zip .xvc .eappx .eappxbundle .emsix .emsixbundle` (`:31-42`) | done |
-| GitHub release | parse `github.com/{o}/{r}[/releases[/latest\|/tag/{t}]]`; `GET api.github.com/repos/{o}/{r}/releases/latest` (or `/tags/{t}`), headers `User-Agent`, `Accept: application/vnd.github+json` (`:88-282`) | done (latest/tag) |
-| GitHub fallbacks | 404: `/releases?per_page=1`; 403/429: scrape `github.com/{o}/{r}/releases/expanded_assets/{tag}` (`:181-239`) | M2 |
-| GoFile | id from `/d/{id}`; `GET api.gofile.io/servers` -> `data.servers[0].name`; `GET https://{server}.gofile.io/contents/{id}` -> first child's `link` (`:401-449`) | M2 |
-| Google Drive | `/file/d/{id}` or `?id=` -> `drive.google.com/uc?export=download&id={id}` (`:455-486`) | M2 |
-| OneDrive | append `download=1`, browser UA, follow `Location` (`:492-527`) | M2 |
-| Generic | browser UA; non-HTML -> final URL + `Content-Disposition`; HTML -> first `href` containing `download` (`:533-576`) | M2 |
+| GitHub release | parse `github.com/{o}/{r}[/releases[/latest\|/tag/{t}]]`; `GET api.github.com/repos/{o}/{r}/releases/latest` (or `/tags/{t}`), headers `User-Agent`, `Accept: application/vnd.github+json` (`:88-282`) | done |
+| GitHub fallbacks | 404: `/releases?per_page=1`; 403/429: scrape `github.com/{o}/{r}/releases/expanded_assets/{tag}` (`:181-239`), also for tagged releases | done |
+| GoFile | id from `/d/{id}`; `GET api.gofile.io/servers` -> `data.servers[0].name`; `GET https://{server}.gofile.io/contents/{id}` -> first child's `link` (`:401-449`) | done |
+| Google Drive | `/file/d/{id}` or `?id=` -> `drive.google.com/uc?export=download&id={id}` (`:455-486`) | done |
+| OneDrive | append `download=1`, browser UA, follow `Location` (`:492-527`) | done |
+| Generic | browser UA; non-HTML -> final URL + `Content-Disposition`; HTML -> first `href` containing `download` (`:533-576`) | done |
 
 ## Asset selection
 
@@ -68,7 +68,12 @@ a case to the `Core/` unit tests (M5).
   `packageNameOverrides`, `packageIdentityAliases`, `versionOverrides`.
 - Ours today (`Core/Installed.cpp`): normalized identity name against `appId`/`id`,
   then display name against `title`, then the identity name with
-  `uwp|xbox|port` suffixes stripped. **Loading the overrides file is M1.**
+  `uwp|xbox|port` suffixes stripped. With an `Overrides`
+  (`Core/Overrides.h`, parsed from the same JSON by `ParseOverrides`) `MatchCatalogItem`
+  follows the desktop order first (exact name, identity alias, family-name/name
+  override) and `StateFor` maps the catalog version through `versionOverrides`
+  (`VersionCheckerService.cs:226-241`). Overrides are now parsed; `Services/Store`
+  loads them and passes them in. Without one, only the heuristics run.
 - Update available = installed version < catalog `version`, both parsed as 4-part
   versions with missing parts = 0. Unparseable strings never trigger an update
   (`XBVault/Helpers/VersionComparison.cs:15-31`, ours `Core/Version.cpp`).

@@ -77,6 +77,7 @@ pwsh -NoProfile -File scripts/deploy-xbox.ps1 -XboxIp 192.168.x.x -User u -Pass 
 - [Platform rules](docs/platform-rules.md): Xbox Dev Mode traps that kill apps, with sources
 - [References](docs/references.md): what to reuse from the donor repos
 - [Build and deploy](docs/build-and-deploy.md): VS 2026, signing, versioning, Device Portal
+- [Self-update](docs/self-update.md): how the app updates itself from GitHub releases
 
 ## License
 

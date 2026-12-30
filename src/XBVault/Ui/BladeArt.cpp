@@ -353,4 +353,39 @@ float Chip(ImDrawList* dl, ImFont* font, float fontSize, ImVec2 pos, const char*
     return max.x - pos.x;
 }
 
+namespace {
+constexpr float kGlyphSize = 40.0f;
+constexpr float kChipFont = 22.0f;
+bool IsFace(const char* g) { return g && g[0] && !g[1] && strchr("ABXY", g[0]); }
+float GlyphWidth(ImFont* f, const char* g) {
+    return IsFace(g) ? kGlyphSize : draw::Measure(f, kChipFont, g).x + kChipFont;
+}
+}  // namespace
+
+float ActionButtonWidth(ImFont* glyphFont, ImFont* labelFont, float labelSize, const char* glyph, const char* label,
+                        bool primary) {
+    const float pad = primary ? 14.0f : 0.0f;
+    return pad + GlyphWidth(glyphFont, glyph) + 12.0f + draw::Measure(labelFont, labelSize, label).x + pad * 1.6f;
+}
+
+float ActionButton(ImDrawList* dl, ImFont* glyphFont, ImFont* labelFont, float labelSize, ImVec2 pos, const char* glyph,
+                   const char* label, ImU32 ink, bool primary, bool enabled) {
+    const float w = ActionButtonWidth(glyphFont, labelFont, labelSize, glyph, label, primary);
+    const float h = kGlyphSize + (primary ? 16.0f : 0.0f);
+    if (primary) {
+        const draw::Rect r{pos, ImVec2(pos.x + w, pos.y + h)};
+        Selection(dl, r, h * 0.5f);
+    }
+    const float pad = primary ? 14.0f : 0.0f;
+    const ImVec2 g(pos.x + pad, pos.y + (h - kGlyphSize) * 0.5f);
+    const float alpha = enabled ? 1.0f : 0.4f;
+    float gw;
+    if (IsFace(glyph)) gw = FaceButton(dl, glyphFont, g, kGlyphSize, glyph[0], alpha);
+    else gw = Chip(dl, glyphFont, kChipFont, ImVec2(g.x, g.y + 4.0f), glyph, enabled ? ink : (ink & ~IM_COL32_A_MASK) | (0x70u << IM_COL32_A_SHIFT));
+    const ImU32 col = enabled ? ink : (ink & ~IM_COL32_A_MASK) | (0x70u << IM_COL32_A_SHIFT);
+    const ImVec2 ts = draw::Measure(labelFont, labelSize, label);
+    dl->AddText(labelFont, labelSize, ImVec2(g.x + gw + 12.0f, pos.y + (h - ts.y) * 0.5f), col, label);
+    return w;
+}
+
 }  // namespace xbv::ui::blade

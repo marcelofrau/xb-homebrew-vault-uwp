@@ -20,6 +20,7 @@
     <ClInclude Include="Core\AssetClassifier.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="Core\Catalog.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="Core\Installed.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Core\Overrides.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="Core\Version.h"><Filter>Core</Filter></ClInclude>
     <ClInclude Include="Gfx\D3D11Context.h"><Filter>Gfx</Filter></ClInclude>
     <ClInclude Include="Gfx\TextureCache.h"><Filter>Gfx</Filter></ClInclude>
@@ -42,6 +43,7 @@
     <ClCompile Include="Core\AssetClassifier.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="Core\Catalog.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="Core\Installed.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Core\Overrides.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="Core\Version.cpp"><Filter>Core</Filter></ClCompile>
     <ClCompile Include="Gfx\D3D11Context.cpp"><Filter>Gfx</Filter></ClCompile>
     <ClCompile Include="Gfx\TextureCache.cpp"><Filter>Gfx</Filter></ClCompile>
@@ -75,5 +77,11 @@
     <Image Include="Assets\*.png"><Filter>Assets</Filter></Image>
     <None Include="Assets\Fonts\*.ttf"><Filter>Assets\Fonts</Filter></None>
     <None Include="Assets\Fonts\licenses\*.txt"><Filter>Assets\Fonts</Filter></None>
+    <ClInclude Include="Core\PackageIdentity.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Platform\LocalFiles.h"><Filter>Platform</Filter></ClInclude>
+    <ClInclude Include="Ui\Keyboard.h"><Filter>Ui</Filter></ClInclude>
+    <ClCompile Include="Core\PackageIdentity.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Platform\LocalFiles.cpp"><Filter>Platform</Filter></ClCompile>
+    <ClCompile Include="Ui\Keyboard.cpp"><Filter>Ui</Filter></ClCompile>
   </ItemGroup>
 </Project>
