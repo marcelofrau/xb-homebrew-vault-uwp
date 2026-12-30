@@ -79,6 +79,7 @@ struct App : implements<App, IFrameworkView> {
         m_gamepad.Init();
         m_store.Start();
         m_shell.Init(&m_store, &m_textures, m_fonts);
+        m_shell.SetBrandLogo("file:" + paths::ToUtf8(paths::InstalledLocation() + L"\\Assets\\Brand\\xbvault-logo.png"));
 
         LARGE_INTEGER freq{}, last{};
         QueryPerformanceFrequency(&freq);

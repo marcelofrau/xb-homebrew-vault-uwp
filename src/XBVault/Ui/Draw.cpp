@@ -39,6 +39,27 @@ float Paragraph(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col,
     return h;
 }
 
+void CenteredText(ImDrawList* dl, ImFont* font, float size, ImVec2 center, ImU32 col, const char* text) {
+    ImFontBaked* baked = font->GetFontBaked(size);
+    float minX = FLT_MAX, maxX = -FLT_MAX, minY = FLT_MAX, maxY = -FLT_MAX, pen = 0.0f;
+    for (const char* p = text; *p; ++p) {
+        const ImFontGlyph* g = baked ? baked->FindGlyph(static_cast<ImWchar>(static_cast<unsigned char>(*p))) : nullptr;
+        if (!g) continue;
+        minX = (std::min)(minX, pen + g->X0);
+        maxX = (std::max)(maxX, pen + g->X1);
+        minY = (std::min)(minY, g->Y0);
+        maxY = (std::max)(maxY, g->Y1);
+        pen += g->AdvanceX;
+    }
+    if (minX > maxX) {  // no glyph info: fall back to the line box
+        const ImVec2 ts = Measure(font, size, text);
+        dl->AddText(font, size, ImVec2(center.x - ts.x * 0.5f, center.y - ts.y * 0.5f), col, text);
+        return;
+    }
+    dl->AddText(font, size, ImVec2(std::round(center.x - (minX + maxX) * 0.5f), std::round(center.y - (minY + maxY) * 0.5f)), col,
+                text);
+}
+
 float TrackedWidth(ImFont* font, float size, const char* text, float spacing) {
     float w = 0.0f;
     int n = 0;

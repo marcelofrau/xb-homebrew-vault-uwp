@@ -90,10 +90,16 @@ void TextureCache::WorkerMain() {
 }
 
 bool TextureCache::Load(const std::string& url, Entry& out) {
-    // 1) Bytes: disk cache, then network.
-    const std::wstring cachePath = m_cacheDir + L"\\" + paths::ToWide(paths::HashHex(url));
+    // 1) Bytes: packaged file ("file:<path>"), else disk cache, then network.
     std::string bytes;
-    if (!ReadAll(cachePath, bytes)) {
+    if (url.rfind("file:", 0) == 0) {
+        if (!ReadAll(paths::ToWide(url.substr(5)), bytes)) {
+            XBV_LOG_WARN("image file missing: %s", url.c_str());
+            return false;
+        }
+    }
+    const std::wstring cachePath = m_cacheDir + L"\\" + paths::ToWide(paths::HashHex(url));
+    if (bytes.empty() && !ReadAll(cachePath, bytes)) {
         const net::Response r = net::DownloadToFile(url, cachePath, nullptr);
         if (!r.ok || !ReadAll(cachePath, bytes)) {
             XBV_LOG_WARN("image download failed: %s (%s)", url.c_str(), r.error.c_str());

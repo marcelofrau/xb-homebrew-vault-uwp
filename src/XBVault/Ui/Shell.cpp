@@ -140,9 +140,31 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
         m_lastBlade = m_blade;
     }
 
+    // Black -> transparent fades where the blades meet the bars, so the blades and
+    // the page read as sliding *inside* the frame.
+    {
+        const float top = th::kTopBarH, bottom = th::kHeight - th::kBottomBarH, h = 44.0f;
+        c.dl->AddRectFilledMultiColor(ImVec2(0, top), ImVec2(th::kWidth, top + h), IM_COL32(0, 0, 0, 170), IM_COL32(0, 0, 0, 170),
+                                      IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
+        c.dl->AddRectFilledMultiColor(ImVec2(0, bottom - h), ImVec2(th::kWidth, bottom), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0),
+                                      IM_COL32(0, 0, 0, 170), IM_COL32(0, 0, 0, 170));
+    }
+
     DrawHeader(c, gamepadConnected);
     DrawHints(c);
     DrawToast(c);
+}
+
+void Shell::DrawLogo(ImDrawList* dl, ImVec2 center, float size, double time) {
+    ImVec2 texSize;
+    const ImTextureID tex = m_logoUrl.empty() ? ImTextureID_Invalid : m_textures->Get(m_logoUrl, &texSize);
+    if (tex != ImTextureID_Invalid) {
+        const float h = size * 0.5f;
+        dl->AddImage(ImTextureRef(tex), ImVec2(center.x - h, center.y - h), ImVec2(center.x + h, center.y + h));
+    } else {  // fallback while loading / if the asset is missing
+        draw::VaultDial(dl, center, size * 0.46f, IM_COL32(0x1A, 0x1A, 0x1A, 255), IM_COL32(0xE8, 0xF5, 0xD0, 255),
+                        static_cast<float>(time * 0.25));
+    }
 }
 
 float Shell::Hot(int key, bool on, float dt) {
@@ -231,10 +253,9 @@ void Shell::DrawHeader(Ctx& c, bool gamepadConnected) {
     blade::TopBar(dl, Rect{ImVec2(0, 0), ImVec2(th::kWidth, th::kTopBarH)}, m_pal);
     const ImU32 ink = IM_COL32(0x1A, 0x1A, 0x1A, 255);  // desktop title-bar text #1A1A1A
     const ImU32 inkSoft = IM_COL32(0x1A, 0x1A, 0x1A, 175);
-    const float y = th::kSafeY - 6.0f;
+    const float y = 22.0f;  // content sits high in the bar (maintainer)
 
-    draw::VaultDial(dl, ImVec2(th::kSafeX + 28.0f, y + 32.0f), 30.0f, IM_COL32(0x1A, 0x1A, 0x1A, 255), IM_COL32(0xE8, 0xF5, 0xD0, 255),
-                    static_cast<float>(c.time * 0.25));
+    DrawLogo(dl, ImVec2(th::kSafeX + 30.0f, y + 32.0f), 64.0f, c.time);
     float x = th::kSafeX + 76.0f;
     const float wTop = draw::TrackedText(dl, m_f.displayBold, 18.0f, ImVec2(x + 2.0f, y + 2.0f), inkSoft, "XB HOMEBREW", 3.0f);
     const float wBig = draw::TrackedText(dl, m_f.displayBold, 40.0f, ImVec2(x, y + 20.0f), ink, "VAULT", 5.0f);
@@ -320,7 +341,7 @@ void Shell::DrawHints(Ctx& c) {
     const float cx = th::kWidth * 0.5f;
     const float lb = draw::Measure(m_f.bodyBold, 20.0f, "LB").x + 20.0f;
     blade::Chip(dl, m_f.bodyBold, 20.0f, ImVec2(cx - 30.0f - lb, y + 3.0f), "LB", m_blade > 0 ? fg : dim);
-    draw::VaultDial(dl, ImVec2(cx, y + gh * 0.5f), 15.0f, IM_COL32(236, 240, 236, 230), m_pal.color, static_cast<float>(c.time * 0.4));
+    DrawLogo(dl, ImVec2(cx, y + gh * 0.5f), 34.0f, c.time);
     blade::Chip(dl, m_f.bodyBold, 20.0f, ImVec2(cx + 30.0f, y + 3.0f), "RB", m_blade < BladeCount - 1 ? fg : dim);
 
     // Blade dots; the active marker slides along with the blades.

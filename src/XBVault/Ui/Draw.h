@@ -30,6 +30,10 @@ void RotatedText(ImDrawList* dl, ImFont* font, float size, ImVec2 center, ImU32 
 void ImageCover(ImDrawList* dl, ImTextureID tex, ImVec2 texSize, const Rect& r, float rounding,
                 ImDrawFlags flags = ImDrawFlags_RoundAll, ImU32 tint = IM_COL32_WHITE);
 
+// Text centred on `center` by its *ink* bounds (the real glyph boxes), not by the
+// line box, so a letter sits optically centred in a circle or key-cap.
+void CenteredText(ImDrawList* dl, ImFont* font, float size, ImVec2 center, ImU32 col, const char* text);
+
 // Letter-spaced text (the desktop brand uses LetterSpacing 2-3). Returns the width.
 float TrackedText(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text, float spacing);
 float TrackedWidth(ImFont* font, float size, const char* text, float spacing);

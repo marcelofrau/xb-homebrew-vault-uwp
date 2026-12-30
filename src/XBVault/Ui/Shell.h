@@ -29,6 +29,8 @@ class Shell {
 public:
     void Init(svc::Store* store, gfx::TextureCache* textures, const Fonts& fonts);
     void Frame(const input::Actions& in, double time, bool gamepadConnected);
+    // App icon (same as the desktop app's), e.g. "file:<pkg>\\Assets\\Brand\\xbvault-logo.png".
+    void SetBrandLogo(const std::string& url) { m_logoUrl = url; }
 
 private:
     enum Blade { Browse, Installed, Downloads, Settings, About, BladeCount };
@@ -104,6 +106,8 @@ private:
     svc::Store* m_store = nullptr;
     gfx::TextureCache* m_textures = nullptr;
     Fonts m_f;
+    std::string m_logoUrl;
+    void DrawLogo(ImDrawList* dl, ImVec2 center, float size, double time);
 
     int m_blade = Browse;
 

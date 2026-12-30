@@ -349,9 +349,7 @@ float FaceButton(ImDrawList* dl, ImFont* font, ImVec2 pos, float size, char butt
     dl->PathStroke(IM_COL32(255, 255, 255, static_cast<int>(70 * alpha)), 2.0f, ImDrawFlags_None);
     dl->AddCircle(c, r, IM_COL32(0, 0, 0, static_cast<int>(60 * alpha)), 40, 1.0f);
     const char txt[2] = {button, 0};
-    const float fs = size * 0.58f;
-    const ImVec2 ts = draw::Measure(font, fs, txt);
-    Text(dl, font, fs, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f), withA(letter, a), txt);
+    draw::CenteredText(dl, font, size * 0.56f, c, withA(letter, a), txt);  // ink-centred (Barlow SemiBold)
     return size;
 }
 
@@ -363,7 +361,7 @@ float Chip(ImDrawList* dl, ImFont* font, float fontSize, ImVec2 pos, const char*
     const ImU32 fill = (textCol & ~IM_COL32_A_MASK) | (static_cast<ImU32>(0x26 + 0x50 * flash) << IM_COL32_A_SHIFT);
     dl->AddRectFilled(pos, max, fill, 6.0f);
     dl->AddRect(pos, max, (textCol & ~IM_COL32_A_MASK) | (0x55u << IM_COL32_A_SHIFT), 6.0f, 1.0f);
-    Text(dl, font, fontSize, ImVec2(pos.x + fontSize * 0.5f, pos.y + fontSize * 0.15f), textCol, text);
+    draw::CenteredText(dl, font, fontSize, ImVec2((pos.x + max.x) * 0.5f, (pos.y + max.y) * 0.5f), textCol, text);
     return max.x - pos.x;
 }
 

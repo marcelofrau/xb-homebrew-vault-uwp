@@ -85,5 +85,6 @@
     <ClCompile Include="Ui\Keyboard.cpp"><Filter>Ui</Filter></ClCompile>
     <ClInclude Include="Ui\Anim.h"><Filter>Ui</Filter></ClInclude>
     <ClCompile Include="Ui\Anim.cpp"><Filter>Ui</Filter></ClCompile>
+    <Image Include="Assets\Brand\*.png"><Filter>Assets</Filter></Image>
   </ItemGroup>
 </Project>

@@ -178,6 +178,7 @@
     <None Include="build_number.txt" />
     <AppxManifest Include="$(IntDir)Package.appxmanifest"><SubType>Designer</SubType></AppxManifest>
     <Image Include="Assets\*.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Brand\*.png"><DeploymentContent>true</DeploymentContent></Image>
     <None Include="Assets\Fonts\*.ttf"><DeploymentContent>true</DeploymentContent></None>
     <None Include="Assets\Fonts\licenses\*.txt"><DeploymentContent>true</DeploymentContent></None>
   </ItemGroup>

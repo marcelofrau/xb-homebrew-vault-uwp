@@ -176,6 +176,13 @@ parallel for stock widgets: `NavEnableGamepad` is always on and
 
 ## Branding
 
-Never use the Xbox sphere, the "XBOX" wordmark or Microsoft artwork. The app
-mark is our own **vault dial** (`draw::VaultDial`; tiles by `scripts/make-assets.ps1`).
-"Xbox" may appear only in plain text that describes compatibility.
+- App icon in the title bar and the bottom bar centre: the **same icon as the
+  desktop app** (`xb-homebrew-vault/XBVault/Assets/Views/MainWindow/mainwindow-app.png`,
+  copied to `Assets/Brand/xbvault-logo.png`, maintainer decision 2026-12-30). The
+  vault dial (`draw::VaultDial`) is the fallback while it loads.
+- Note: that icon is the Xbox sphere, a Microsoft trademark. Revisit before a
+  public 1.0 together with the tile art (roadmap M4).
+- Glyph letters use Barlow SemiBold, centred by their ink bounds (`draw::CenteredText`),
+  because Oxanium's line metrics put letters off-centre.
+- Between the bars and the blades there are 44 px black-to-transparent fades, so
+  the blades read as sitting inside the frame.

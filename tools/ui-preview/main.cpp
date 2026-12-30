@@ -198,6 +198,8 @@ int wmain(int argc, wchar_t** argv) {
     const ui::Fonts fonts = ui::LoadFonts(paths::ToUtf8(fontsDir), ui::theme::kFontBody);
     ImGui_ImplDX11_Init(dev.Get(), ctx.Get());
 
+    // Brand logo sits next to the fonts: <fontsDir>\\..\\Brand\\xbvault-logo.png
+    const std::string logoUrl = "file:" + paths::ToUtf8(fontsDir) + "\\..\\Brand\\xbvault-logo.png";
     gfx::TextureCache textures;
     textures.Init(dev.Get(), outDir + L"\\image-cache");
     svc::Store store;
@@ -237,10 +239,12 @@ int wmain(int argc, wchar_t** argv) {
     {
         ui::Shell warm;
         warm.Init(&store, &textures, fonts);
+        warm.SetBrandLogo(logoUrl);
         const double t0 = static_cast<double>(GetTickCount64()) / 1000.0;
         for (int frame = 0; frame < 600; ++frame) {
             io.DeltaTime = 1.0f / 60.0f;
             for (const auto& it : catalog.items) textures.Get(it.imageUrl);
+            textures.Get(logoUrl);
             ImGui_ImplDX11_NewFrame();
             ImGui::NewFrame();
             warm.Frame(input::Actions{}, frame / 60.0, true);
@@ -261,6 +265,7 @@ int wmain(int argc, wchar_t** argv) {
     for (const Scene& sc : scenes) {
         ui::Shell shell;
         shell.Init(&store, &textures, fonts);
+        shell.SetBrandLogo(logoUrl);
         const int settle = sc.settle;
         const int total = static_cast<int>(sc.script.size()) * 2 + settle;
         for (int frame = 0; frame <= total; ++frame) {

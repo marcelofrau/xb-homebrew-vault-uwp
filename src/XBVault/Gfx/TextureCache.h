@@ -32,6 +32,7 @@ public:
     void Init(ID3D11Device* device, const std::wstring& cacheDir);
     void Shutdown();
 
+    // `url` is http(s) or "file:<absolute path>" (packaged assets).
     // Returns a texture id when ready (and its size), or ImTextureID_Invalid while
     // loading/failed. First call for a URL queues the load.
     ImTextureID Get(const std::string& url, ImVec2* size = nullptr);
