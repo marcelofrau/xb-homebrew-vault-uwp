@@ -46,7 +46,7 @@ $base = "https://${XboxIp}:${PortalPort}"
 $auth = if ($User) { @('-u', "${User}:${Pass}") } else { @() }
 
 # CSRF token (Device Portal requires it for POST/DELETE).
-$hdr = & curl.exe -s -k @auth -D - -o NUL "$base/api/os/info"
+$hdr = (& curl.exe -s -k @auth -D - -o NUL "$base/api/os/info") -join "`n"
 $csrf = if ($hdr -match 'CSRF-Token=([^;\r\n]+)') { $Matches[1] } else { '' }
 $csrfArgs = if ($csrf) { @('-H', "X-CSRF-Token: $csrf", '-H', "Cookie: CSRF-Token=$csrf") } else { @() }
 
@@ -72,6 +72,6 @@ Write-Host "Installed: $($pkg.PackageFullName)" -ForegroundColor Green
 if (-not $NoLaunch) {
     $appId = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pkg.PackageRelativeId))
     $pfn = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($pkg.PackageFullName))
-    & curl.exe -s -k @auth @csrfArgs -X POST "$base/api/taskmanager/app?appid=$appId&package=$pfn" | Out-Null
+    & curl.exe -s -k @auth @csrfArgs -H 'Content-Length: 0' -X POST "$base/api/taskmanager/app?appid=$appId&package=$pfn" | Out-Null
     Write-Host 'Launched (now also test a cold start from the Dev Home tile).'
 }

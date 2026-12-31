@@ -193,11 +193,9 @@ constexpr Entry kTable[] = {
     {"set_sfx_vol", "Sound effects volume"},
     {"set_sfx_vol_desc", "Adjusts the loudness of UI navigation and action sound effects."},
     {"set_bgm", "Background music"},
-    {"set_bgm_desc", "Plays seamless ambient dashboard music while browsing the storefront."},
+    {"set_bgm_desc", "Plays the soundtrack playlist on repeat while you browse. Turn it off to keep only the UI sounds."},
     {"set_bgm_vol", "Music volume"},
-    {"set_bgm_vol_desc", "Adjusts the ambient background music volume independently of sound effects."},
-    {"set_bgm_track", "Music theme"},
-    {"set_bgm_track_desc", "Switch built-in ambient themes, or drop a 16-bit PCM .wav into LocalState\\music\\ or E:\\xbvault-bgm.wav."},
+    {"set_bgm_vol_desc", "Adjusts the soundtrack volume independently of sound effects."},
 
     {"set_language", "Language"},
     {"set_language_desc", "Switch interface language instantly. Drop additional .json files in Assets\\Lang to add more."},
@@ -222,7 +220,7 @@ constexpr Entry kTable[] = {
     {"set_clear_img_cache", "Clear image cache"},
     {"set_clear_img_cache_desc", "Clears cached cover art from disk and memory so artwork re-fetches cleanly."},
     {"set_reset_defaults", "Reset settings to defaults"},
-    {"set_reset_defaults_desc", "Restores language, audio volumes, music theme, and appearance preferences to defaults."},
+    {"set_reset_defaults_desc", "Restores language, audio volumes, and appearance preferences to defaults."},
 
     {"opt_on", "ON"},
     {"opt_off", "OFF"},
@@ -237,10 +235,6 @@ constexpr Entry kTable[] = {
     {"opt_cached", "cached"},
     {"opt_apps", "apps"},
     {"opt_found", "found"},
-    {"track_vault", "Vault Ambient"},
-    {"track_neon", "Neon Horizon"},
-    {"track_custom", "Custom WAV"},
-    {"track_custom_none", "Custom WAV (none)"},
     {"coming_soon", "coming soon"},
 
     {"about_summary", "Native on-console homebrew storefront powered by Emulation Revival. Browse, install, update, launch and manage apps directly on your Xbox."},

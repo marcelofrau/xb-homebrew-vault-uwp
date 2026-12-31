@@ -1363,7 +1363,7 @@ void Shell::SettingsView(Ctx& c) {
 
     enum class Kind { Toggle, Slider, Cycle, Action };
     enum Id {
-        kSfxToggle, kSfxVol, kBgmToggle, kBgmVol, kBgmTrack,
+        kSfxToggle, kSfxVol, kBgmToggle, kBgmVol,
         kLanguage, kAnimBg, kRotateSec, kShowExp,
         kUrl, kUsb, kUpdateAll,
         kSelf, kRefresh, kClearStaging, kClearImages, kResetDefaults,
@@ -1380,17 +1380,6 @@ void Shell::SettingsView(Ctx& c) {
         bool dimmed = false;
     };
 
-    const auto trackLabel = [&](int idx) -> std::string {
-        switch (static_cast<core::BgmTrack>(idx)) {
-            case core::BgmTrack::VaultAmbient: return T(S::TrackVault);
-            case core::BgmTrack::NeonHorizon: return T(S::TrackNeon);
-            case core::BgmTrack::CustomWav: {
-                const std::string wav = m_audio ? m_audio->CustomWavName() : "";
-                return wav.empty() ? std::string(T(S::TrackCustomNone)) : "WAV: " + wav;
-            }
-            default: return T(S::TrackVault);
-        }
-    };
     const auto rotateLabel = [](int sec) -> std::string {
         return sec <= 0 ? std::string(T(S::OptOff)) : (std::to_string(sec) + "s");
     };
@@ -1423,8 +1412,6 @@ void Shell::SettingsView(Ctx& c) {
         rows.push_back({kBgmToggle, Kind::Toggle, T(S::SetBgm), T(S::SetBgmDesc), "", cfg.bgmEnabled, 0, true, false});
         rows.push_back({kBgmVol, Kind::Slider, T(S::SetBgmVol), T(S::SetBgmVolDesc),
                         std::to_string(cfg.bgmVolume) + "%", false, cfg.bgmVolume, true, !cfg.bgmEnabled});
-        rows.push_back({kBgmTrack, Kind::Cycle, T(S::SetBgmTrack), T(S::SetBgmTrackDesc),
-                        trackLabel(cfg.bgmTrack), false, cfg.bgmTrack, true, !cfg.bgmEnabled});
     } else if (m_settingsCat == 1) {
         rows.push_back({kLanguage, Kind::Cycle, T(S::SetLanguage), T(S::SetLanguageDesc), CurrentLanguageName(),
                         false, 0, true, false});
@@ -1506,12 +1493,6 @@ void Shell::SettingsView(Ctx& c) {
                     next.bgmVolume = (std::clamp)(next.bgmVolume + dir * 10, 0, 100);
                     ApplySettings(next);
                     PlaySfx(audio::Sfx::SliderTick, 0.78f + 0.44f * (static_cast<float>(next.bgmVolume) / 100.0f));
-                    m_suppressGenericSfx = true;
-                } else if (sel.id == kBgmTrack) {
-                    constexpr int kTracks = static_cast<int>(core::BgmTrack::Count);
-                    next.bgmTrack = (next.bgmTrack + dir + kTracks) % kTracks;
-                    ApplySettings(next);
-                    PlaySfx(audio::Sfx::SliderTick, 1.05f);
                     m_suppressGenericSfx = true;
                 } else if (sel.id == kLanguage) {
                     const auto& langs = AvailableLanguages();

@@ -67,7 +67,9 @@
     <ClCompile Include="test_catalog.cpp" />
     <ClCompile Include="test_overrides.cpp" />
     <ClCompile Include="test_installed.cpp" />
+    <ClCompile Include="test_playlist.cpp" />
     <ClCompile Include="test_qrcode.cpp" />
+    <ClCompile Include="test_self_update.cpp" />
     <ClCompile Include="test_settings.cpp" />
     <ClCompile Include="test_anim.cpp" />
     <ClCompile Include="test_strings.cpp" />
@@ -80,7 +82,9 @@
     <ClCompile Include="$(AppSrc)Core\Catalog.cpp" />
     <ClCompile Include="$(AppSrc)Core\Overrides.cpp" />
     <ClCompile Include="$(AppSrc)Core\Installed.cpp" />
+    <ClCompile Include="$(AppSrc)Core\Playlist.cpp" />
     <ClCompile Include="$(AppSrc)Core\QrCode.cpp" />
+    <ClCompile Include="$(AppSrc)Core\SelfUpdateCheck.cpp" />
     <ClCompile Include="$(AppSrc)Core\Settings.cpp" />
     <ClCompile Include="$(AppSrc)Ui\Anim.cpp" />
     <ClCompile Include="$(AppSrc)Ui\Strings.cpp" />

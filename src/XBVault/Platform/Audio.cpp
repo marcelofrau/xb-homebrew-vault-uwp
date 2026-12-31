@@ -2,15 +2,22 @@
 #include "Platform/Audio.h"
 #include "Platform/Log.h"
 #include "Platform/Paths.h"
+#include "Core/Playlist.h"
 
 #if !defined(XBV_UI_PREVIEW)
 
 #include <fileapifromapp.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mferror.h>
+#include <mfreadwrite.h>
 #include <xaudio2.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
+#include <deque>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
@@ -249,262 +256,274 @@ PcmBuffer SynthSfx(Sfx sfx) {
     }
 }
 
-// Synthesizes a lush, warm, mathematically seamless 24-second ambient console BGM loop.
-// Every oscillator wraps cleanly via an overlapping 3-second crossfade tail into the head,
-// guaranteeing zero clicks or seams when played with XAUDIO2_LOOP_INFINITE.
-PcmBuffer SynthBgm(core::BgmTrack track) {
-    constexpr float kLoopSec = 24.0f;
-    constexpr float kTailSec = 3.0f;
-    const size_t loopN = static_cast<size_t>(kLoopSec * kSampleRate);
-    const size_t totalN = static_cast<size_t>((kLoopSec + kTailSec) * kSampleRate);
-    std::vector<float> L(totalN, 0.0f), R(totalN, 0.0f);
+// ---------------------------------------------------------------------------------------------
+// Soundtrack playlist: every track under Assets\Music (and LocalState\music for user files) is
+// decoded on the fly with Media Foundation and streamed into one XAudio2 source voice, so only
+// ~1.5 s of PCM is ever in memory. Tracks play in file-name order and the playlist loops forever.
+// ---------------------------------------------------------------------------------------------
 
-    struct Chord {
-        float notes[5];  // Hz
-    };
-    // 4 chords x 6 seconds each = 24 s
-    const Chord vaultChords[4] = {
-        {{146.83f, 220.00f, 293.66f, 369.99f, 440.00f}},  // Dmaj9  (D3 A3 D4 F#4 A4)
-        {{123.47f, 185.00f, 246.94f, 293.66f, 369.99f}},  // Bm7    (B2 F#3 B3 D4 F#4)
-        {{98.00f, 196.00f, 246.94f, 293.66f, 369.99f}},   // Gmaj7  (G2 G3 B3 D4 F#4)
-        {{110.00f, 164.81f, 220.00f, 277.18f, 329.63f}},  // A6     (A2 E3 A3 C#4 E4)
-    };
-    const Chord neonChords[4] = {
-        {{110.00f, 164.81f, 220.00f, 261.63f, 329.63f}},  // Am7    (A2 E3 A3 C4 E4)
-        {{87.31f, 174.61f, 220.00f, 261.63f, 329.63f}},   // Fmaj7  (F2 F3 A3 C4 E4)
-        {{130.81f, 196.00f, 246.94f, 293.66f, 329.63f}},  // Cmaj9  (C3 G3 B3 D4 E4)
-        {{98.00f, 146.83f, 196.00f, 246.94f, 293.66f}},   // G6     (G2 D3 G3 B3 D4)
-    };
-    const Chord* chords = (track == core::BgmTrack::NeonHorizon) ? neonChords : vaultChords;
-    const bool neon = (track == core::BgmTrack::NeonHorizon);
+struct PlaylistEntry {
+    std::wstring path;
+    std::string name;  // display name (file stem)
+};
 
-    // 1) Warm evolving stereo pad chords (slightly detuned pairs + gentle LFO breathing).
-    for (int cIdx = 0; cIdx < 4; ++cIdx) {
-        const float startSec = static_cast<float>(cIdx) * 6.0f;
-        const float durSec = 7.6f;  // overlap softly into the next chord
-        const size_t s0 = static_cast<size_t>(startSec * kSampleRate);
-        const size_t len = static_cast<size_t>(durSec * kSampleRate);
-        for (int nIdx = 0; nIdx < 5; ++nIdx) {
-            const float f0 = chords[cIdx].notes[nIdx];
-            const float detune = neon ? 0.0032f : 0.0022f;
-            const float fL = f0 * (1.0f - detune);
-            const float fR = f0 * (1.0f + detune);
-            const float voiceGain = (nIdx == 0) ? 0.14f : (nIdx == 1 ? 0.11f : 0.085f);
-            const float lfoFreq = 0.18f + 0.05f * static_cast<float>(nIdx);
-            const float lfoPhase = static_cast<float>(cIdx * 5 + nIdx) * 0.9f;
-            for (size_t i = 0; i < len && s0 + i < totalN; ++i) {
-                const float t = static_cast<float>(i) / kSampleRate;
-                const float u = t / durSec;
-                // Smooth raised-cosine pad envelope (slow fade-in & long tail)
-                float env = 1.0f;
-                if (u < 0.24f) env = 0.5f - 0.5f * std::cos(kPi * (u / 0.24f));
-                else if (u > 0.62f) env = 0.5f + 0.5f * std::cos(kPi * ((u - 0.62f) / 0.38f));
-                const float breath = 0.84f + 0.16f * std::sin(kTwoPi * lfoFreq * t + lfoPhase);
-                const float w = env * breath * voiceGain;
-                // Warm sine + subtle 2nd harmonic warmth (low-passed feel)
-                const float sL = std::sin(kTwoPi * fL * t) + 0.14f * std::sin(kTwoPi * fL * 2.0f * t);
-                const float sR = std::sin(kTwoPi * fR * t) + 0.14f * std::sin(kTwoPi * fR * 2.0f * t);
-                L[s0 + i] += sL * w;
-                R[s0 + i] += sR * w;
-            }
-        }
-    }
-
-    // 2) Sparse delicate crystalline bell drops / subtle chill arpeggio shimmer.
-    if (!neon) {
-        // Vault Ambient: sparse floating glassy bell harmonics (D major pentatonic)
-        const struct Drop {
-            float sec;
-            float hz;
-            float pan;
-        } drops[] = {
-            {1.2f, 587.33f, -0.35f}, {3.8f, 880.00f, 0.30f},  {7.5f, 739.99f, -0.25f}, {10.4f, 587.33f, 0.40f},
-            {13.6f, 659.25f, -0.30f}, {16.2f, 987.77f, 0.25f}, {19.4f, 880.00f, -0.20f}, {21.8f, 739.99f, 0.35f},
-        };
-        for (const auto& d : drops) AddBellNote(L, R, d.sec, 2.2f, d.hz, 0.055f, d.pan);
-    } else {
-        // Neon Horizon: gentle slow pulsing synth-glass arpeggio (0.75 s steps)
-        const float arp[4][4] = {
-            {440.00f, 523.25f, 659.25f, 783.99f},
-            {349.23f, 440.00f, 523.25f, 659.25f},
-            {392.00f, 493.88f, 587.33f, 659.25f},
-            {392.00f, 493.88f, 587.33f, 783.99f},
-        };
-        for (int cIdx = 0; cIdx < 4; ++cIdx) {
-            for (int step = 0; step < 8; ++step) {
-                const float sec = static_cast<float>(cIdx) * 6.0f + static_cast<float>(step) * 0.75f + 0.15f;
-                const float hz = arp[cIdx][step % 4];
-                const float pan = (step % 2 == 0) ? -0.32f : 0.32f;
-                AddBellNote(L, R, sec, 0.95f, hz, 0.048f, pan);
-            }
-        }
-    }
-
-    // 3) Fold the 3-second overlap tail smoothly back into the start of the loop for a 100% seamless loop.
-    const size_t tailN = totalN - loopN;
-    for (size_t i = 0; i < tailN; ++i) {
-        L[i] += L[loopN + i];
-        R[i] += R[loopN + i];
-    }
-    L.resize(loopN);
-    R.resize(loopN);
-
-    // Soft-clip gently to keep headroom clean and warm.
-    for (size_t i = 0; i < loopN; ++i) {
-        L[i] = std::tanh(L[i] * 0.85f) * 0.72f;
-        R[i] = std::tanh(R[i] * 0.85f) * 0.72f;
-    }
-    return PackStereo(L, R);
-}
-
-// Minimal 16-bit PCM WAV loader for user-supplied BGM (LocalState\music\*.wav or E:\xbvault-bgm.wav).
-bool LoadWavFile(const std::wstring& path, PcmBuffer& out) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return false;
-    char hdr[12];
-    if (!f.read(hdr, 12)) return false;
-    if (memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) return false;
-
-    uint16_t audioFmt = 0, channels = 0, bitsPerSample = 0;
-    uint32_t sampleRate = 0;
-    std::vector<char> dataBytes;
-
-    while (f) {
-        char id[4];
-        uint32_t sz = 0;
-        if (!f.read(id, 4) || !f.read(reinterpret_cast<char*>(&sz), 4)) break;
-        if (memcmp(id, "fmt ", 4) == 0 && sz >= 16) {
-            std::vector<char> fmt(sz);
-            if (!f.read(fmt.data(), sz)) break;
-            memcpy(&audioFmt, fmt.data() + 0, 2);
-            memcpy(&channels, fmt.data() + 2, 2);
-            memcpy(&sampleRate, fmt.data() + 4, 4);
-            memcpy(&bitsPerSample, fmt.data() + 14, 2);
-        } else if (memcmp(id, "data", 4) == 0 && sz > 0 && sz <= 64u * 1024u * 1024u) {
-            dataBytes.resize(sz);
-            if (!f.read(dataBytes.data(), sz)) dataBytes.clear();
-        } else {
-            f.seekg(sz, std::ios::cur);
-        }
-        if (sz & 1u) f.seekg(1, std::ios::cur);
-    }
-
-    if (audioFmt != 1 || bitsPerSample != 16 || (channels != 1 && channels != 2) || sampleRate < 8000 ||
-        sampleRate > 96000 || dataBytes.size() < 4)
-        return false;
-
-    out.sampleRate = sampleRate;
-    out.channels = channels;
-    const size_t sampleCount = dataBytes.size() / 2;
-    out.samples.resize(sampleCount);
-    memcpy(out.samples.data(), dataBytes.data(), sampleCount * 2);
-    return true;
-}
-
-std::wstring FindCustomWav() {
-    // 1) LocalState\music\*.wav
-    const std::wstring musicDir = paths::LocalState() + L"\\music";
+void ScanMusicDir(const std::wstring& dir, std::vector<PlaylistEntry>& out) {
     WIN32_FIND_DATAW fd{};
-    HANDLE h = FindFirstFileExFromAppW((musicDir + L"\\*.wav").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch,
-                                       nullptr, 0);
-    if (h != INVALID_HANDLE_VALUE) {
-        std::wstring found;
-        do {
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-                found = musicDir + L"\\" + fd.cFileName;
-                break;
-            }
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-        if (!found.empty()) return found;
-    }
-    // 2) USB root: E:\xbvault-bgm.wav (or D:/F:)
-    for (wchar_t drive : {L'E', L'D', L'F'}) {
-        const std::wstring direct = std::wstring(1, drive) + L":\\xbvault-bgm.wav";
-        WIN32_FILE_ATTRIBUTE_DATA fad{};
-        if (GetFileAttributesExFromAppW(direct.c_str(), GetFileExInfoStandard, &fad) != 0 &&
-            !(fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-            return direct;
-    }
-    return {};
+    HANDLE h = FindFirstFileExFromAppW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<std::string> names;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        const std::string name = paths::ToUtf8(fd.cFileName);
+        if (core::IsMusicFileName(name)) names.push_back(name);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    core::SortPlaylistNames(names);
+    for (const auto& n : names) out.push_back({dir + L"\\" + paths::ToWide(n), core::TrackDisplayName(n)});
 }
+
+std::vector<PlaylistEntry> BuildPlaylist() {
+    std::vector<PlaylistEntry> list;
+    ScanMusicDir(paths::InstalledLocation() + L"\\Assets\\Music", list);  // bundled soundtrack first
+    ScanMusicDir(paths::LocalState() + L"\\music", list);                 // then any user-supplied songs
+    return list;
+}
+
+// One decoded track: IMFSourceReader configured to output 16-bit PCM.
+class TrackReader {
+public:
+    bool Open(const std::wstring& path, WAVEFORMATEX& fmtOut) {
+        Close();
+        if (FAILED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &m_reader)) || !m_reader) return false;
+        m_reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE);
+        m_reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), TRUE);
+
+        Microsoft::WRL::ComPtr<IMFMediaType> want;
+        if (FAILED(MFCreateMediaType(&want))) return Fail();
+        want->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+        want->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+        want->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+        if (FAILED(m_reader->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr,
+                                                 want.Get())))
+            return Fail();
+
+        Microsoft::WRL::ComPtr<IMFMediaType> got;
+        if (FAILED(m_reader->GetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), &got)))
+            return Fail();
+        WAVEFORMATEX* wf = nullptr;
+        UINT32 cb = 0;
+        if (FAILED(MFCreateWaveFormatExFromMFMediaType(got.Get(), &wf, &cb, 0)) || !wf) return Fail();
+        const bool ok = wf->wFormatTag == WAVE_FORMAT_PCM && wf->wBitsPerSample == 16 &&
+                        (wf->nChannels == 1 || wf->nChannels == 2) && wf->nSamplesPerSec >= 8000;
+        if (ok) fmtOut = *wf;
+        CoTaskMemFree(wf);
+        return ok ? true : Fail();
+    }
+
+    // Appends decoded PCM to `out`. Returns false at end of stream or on a read error.
+    bool ReadChunk(std::vector<BYTE>& out) {
+        if (!m_reader) return false;
+        for (int guard = 0; guard < 8; ++guard) {
+            DWORD flags = 0;
+            Microsoft::WRL::ComPtr<IMFSample> sample;
+            const HRESULT hr = m_reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, nullptr,
+                                                    &flags, nullptr, &sample);
+            if (FAILED(hr) || (flags & MF_SOURCE_READERF_ENDOFSTREAM) || (flags & MF_SOURCE_READERF_ERROR)) return false;
+            if (!sample) continue;  // stream tick / media type change: ask again
+            Microsoft::WRL::ComPtr<IMFMediaBuffer> buf;
+            if (FAILED(sample->ConvertToContiguousBuffer(&buf))) return false;
+            BYTE* data = nullptr;
+            DWORD len = 0;
+            if (FAILED(buf->Lock(&data, nullptr, &len))) return false;
+            out.insert(out.end(), data, data + len);
+            buf->Unlock();
+            return true;
+        }
+        return false;
+    }
+
+    void Close() { m_reader.Reset(); }
+
+private:
+    bool Fail() {
+        m_reader.Reset();
+        return false;
+    }
+    Microsoft::WRL::ComPtr<IMFSourceReader> m_reader;
+};
 
 }  // namespace
 
 struct Engine::Impl {
     static constexpr size_t kSfxVoicePool = 8;
+    static constexpr float kBgmGain = 0.5f;           // music is mastered hot compared to the UI SFX
+    static constexpr size_t kMaxQueuedBuffers = 8;    // ~2 s of look-ahead (0.25 s per buffer)
 
     Microsoft::WRL::ComPtr<IXAudio2> xaudio;
     IXAudio2MasteringVoice* master = nullptr;
     IXAudio2SourceVoice* sfxVoices[kSfxVoicePool] = {};
     size_t nextSfxVoice = 0;
-
-    IXAudio2SourceVoice* bgmVoice = nullptr;
     PcmBuffer sfxBuffers[static_cast<size_t>(Sfx::Count)];
-    PcmBuffer bgmBuffers[static_cast<size_t>(core::BgmTrack::Count)];
-    bool bgmReady[static_cast<size_t>(core::BgmTrack::Count)] = {};
-    int activeBgmTrack = -1;
-    std::string customWavName;
 
     core::AppSettings settings;
     bool suspended = false;
     bool initialized = false;
+    std::string nowPlaying;
     std::atomic<bool> stopWorker{false};
     std::mutex mutex;
+    std::condition_variable cv;
     std::thread bgmThread;
 
-    void StartBgmLocked(int trackIdx) {
-        if (!initialized || !xaudio || suspended || !settings.bgmEnabled || settings.bgmVolume <= 0) {
-            StopBgmLocked();
-            return;
-        }
-        if (trackIdx < 0 || trackIdx >= static_cast<int>(core::BgmTrack::Count)) trackIdx = 0;
-        if (!bgmReady[trackIdx] || bgmBuffers[trackIdx].samples.empty()) {
-            StopBgmLocked();
-            return;
-        }
-        if (bgmVoice && activeBgmTrack == trackIdx) {
-            bgmVoice->SetVolume(static_cast<float>(settings.bgmVolume) / 100.0f * 0.42f);
-            bgmVoice->Start(0);
-            return;
-        }
-        StopBgmLocked();
-
-        const PcmBuffer& buf = bgmBuffers[trackIdx];
-        WAVEFORMATEX wf{};
-        wf.wFormatTag = WAVE_FORMAT_PCM;
-        wf.nChannels = buf.channels;
-        wf.nSamplesPerSec = buf.sampleRate;
-        wf.wBitsPerSample = 16;
-        wf.nBlockAlign = wf.nChannels * 2;
-        wf.nAvgBytesPerSec = wf.nSamplesPerSec * wf.nBlockAlign;
-
-        if (FAILED(xaudio->CreateSourceVoice(&bgmVoice, &wf))) {
-            bgmVoice = nullptr;
-            return;
-        }
-        XAUDIO2_BUFFER xb{};
-        xb.AudioBytes = static_cast<UINT32>(buf.samples.size() * sizeof(int16_t));
-        xb.pAudioData = reinterpret_cast<const BYTE*>(buf.samples.data());
-        xb.Flags = XAUDIO2_END_OF_STREAM;
-        xb.LoopCount = XAUDIO2_LOOP_INFINITE;
-
-        bgmVoice->SetVolume(static_cast<float>(settings.bgmVolume) / 100.0f * 0.42f);
-        if (SUCCEEDED(bgmVoice->SubmitSourceBuffer(&xb)) && SUCCEEDED(bgmVoice->Start(0))) {
-            activeBgmTrack = trackIdx;
-        } else {
-            StopBgmLocked();
-        }
+    bool WantMusicLocked() const {
+        return initialized && !suspended && settings.bgmEnabled && settings.bgmVolume > 0;
     }
 
-    void StopBgmLocked() {
-        if (bgmVoice) {
-            bgmVoice->Stop(0);
-            bgmVoice->FlushSourceBuffers();
-            bgmVoice->DestroyVoice();
-            bgmVoice = nullptr;
+    // Runs on bgmThread only: owns the Media Foundation reader and the streaming source voice.
+    void MusicLoop() {
+        const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        const bool mf = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+        if (!mf) {
+            XBV_LOG_WARN("Audio: Media Foundation unavailable, soundtrack disabled");
+            if (com) CoUninitialize();
+            return;
         }
-        activeBgmTrack = -1;
+
+        const std::vector<PlaylistEntry> playlist = BuildPlaylist();
+        XBV_LOG_INFO("Audio: soundtrack playlist has %zu track(s)", playlist.size());
+        for (const auto& e : playlist) XBV_LOG_INFO("Audio:   %s", e.name.c_str());
+
+        TrackReader reader;
+        IXAudio2SourceVoice* voice = nullptr;
+        WAVEFORMATEX voiceFmt{};
+        bool voicePlaying = false;
+        bool readerOpen = false;
+        bool endOfTrack = false;
+        int current = -1;           // index of the track being decoded
+        int consecutiveFailures = 0;
+        std::vector<BYTE> pending;  // decoded PCM waiting to be queued
+        std::deque<std::vector<BYTE>> inflight;  // buffers XAudio2 may still be reading
+
+        auto destroyVoice = [&] {
+            if (!voice) return;
+            voice->Stop(0);
+            voice->FlushSourceBuffers();
+            voice->DestroyVoice();
+            voice = nullptr;
+            voicePlaying = false;
+            inflight.clear();
+        };
+        auto openNext = [&](int idx) -> bool {
+            WAVEFORMATEX fmt{};
+            if (!reader.Open(playlist[static_cast<size_t>(idx)].path, fmt)) return false;
+            // (Re)create the voice only when the decoded format changes between tracks.
+            if (voice && (fmt.nChannels != voiceFmt.nChannels || fmt.nSamplesPerSec != voiceFmt.nSamplesPerSec)) {
+                // Let the old tail drain before swapping formats.
+                voice->Discontinuity();
+                destroyVoice();
+            }
+            if (!voice) {
+                if (FAILED(xaudio->CreateSourceVoice(&voice, &fmt))) {
+                    voice = nullptr;
+                    reader.Close();
+                    return false;
+                }
+                voiceFmt = fmt;
+            }
+            std::lock_guard<std::mutex> lk(mutex);
+            nowPlaying = playlist[static_cast<size_t>(idx)].name;
+            return true;
+        };
+
+        while (!stopWorker.load()) {
+            bool want = false;
+            float volume = 0.0f;
+            {
+                std::unique_lock<std::mutex> lk(mutex);
+                want = WantMusicLocked();
+                volume = static_cast<float>(settings.bgmVolume) / 100.0f * kBgmGain;
+                if (!want || playlist.empty()) {
+                    if (voice && voicePlaying) {
+                        voice->Stop(0);  // pause in place; resumes exactly where it stopped
+                        voicePlaying = false;
+                    }
+                    cv.wait_for(lk, std::chrono::milliseconds(500));
+                    continue;
+                }
+            }
+
+            // Pick / open the track to decode.
+            if (!readerOpen) {
+                if (consecutiveFailures >= static_cast<int>(playlist.size())) {
+                    XBV_LOG_WARN("Audio: no playable soundtrack file, retrying in 10 s");
+                    consecutiveFailures = 0;
+                    std::unique_lock<std::mutex> lk(mutex);
+                    cv.wait_for(lk, std::chrono::seconds(10));
+                    continue;
+                }
+                current = core::NextTrackIndex(current, static_cast<int>(playlist.size()));
+                if (current < 0) continue;
+                if (openNext(current)) {
+                    readerOpen = true;
+                    endOfTrack = false;
+                    consecutiveFailures = 0;
+                    XBV_LOG_INFO("Audio: now playing '%s'", playlist[static_cast<size_t>(current)].name.c_str());
+                } else {
+                    ++consecutiveFailures;
+                    XBV_LOG_WARN("Audio: cannot decode '%s', skipping",
+                                 playlist[static_cast<size_t>(current)].name.c_str());
+                    continue;
+                }
+            }
+            if (!voice) {
+                readerOpen = false;
+                continue;
+            }
+
+            voice->SetVolume(volume);
+
+            // Recycle finished buffers, then top the queue up.
+            XAUDIO2_VOICE_STATE st{};
+            voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+            while (inflight.size() > st.BuffersQueued) inflight.pop_front();
+
+            const size_t chunkBytes = static_cast<size_t>(voiceFmt.nAvgBytesPerSec / 4);  // 0.25 s
+            while ((!endOfTrack || !pending.empty()) && st.BuffersQueued < kMaxQueuedBuffers) {
+                while (pending.size() < chunkBytes && !endOfTrack)
+                    if (!reader.ReadChunk(pending)) endOfTrack = true;
+                if (pending.empty()) break;
+
+                inflight.push_back(std::move(pending));
+                pending.clear();
+                const std::vector<BYTE>& data = inflight.back();
+                XAUDIO2_BUFFER xb{};
+                xb.AudioBytes = static_cast<UINT32>(data.size());
+                xb.pAudioData = data.data();
+                if (FAILED(voice->SubmitSourceBuffer(&xb))) {
+                    inflight.pop_back();
+                    endOfTrack = true;
+                    break;
+                }
+                voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+            }
+
+            if (!voicePlaying && st.BuffersQueued > 0) {
+                voice->Start(0);
+                voicePlaying = true;
+            }
+            // Track fully queued: move on to the next one right away so playback is gapless.
+            if (endOfTrack && pending.empty()) {
+                reader.Close();
+                readerOpen = false;
+                continue;
+            }
+            std::unique_lock<std::mutex> lk(mutex);
+            cv.wait_for(lk, std::chrono::milliseconds(40));
+        }
+
+        destroyVoice();
+        reader.Close();
+        MFShutdown();
+        if (com) CoUninitialize();
     }
 };
 
@@ -542,8 +561,7 @@ void Engine::Init(const core::AppSettings& initial) {
     wf.nBlockAlign = kChannels * 2;
     wf.nAvgBytesPerSec = kSampleRate * wf.nBlockAlign;
     for (size_t i = 0; i < Impl::kSfxVoicePool; ++i) {
-        if (FAILED(m_impl->xaudio->CreateSourceVoice(&m_impl->sfxVoices[i], &wf)))
-            m_impl->sfxVoices[i] = nullptr;
+        if (FAILED(m_impl->xaudio->CreateSourceVoice(&m_impl->sfxVoices[i], &wf))) m_impl->sfxVoices[i] = nullptr;
     }
 
     // Pre-synthesize the short UI SFX buffers (all < 450 ms, finishes in ~5 ms total).
@@ -553,54 +571,18 @@ void Engine::Init(const core::AppSettings& initial) {
     m_impl->initialized = true;
     XBV_LOG_INFO("XAudio2 audio engine ready (%u Hz stereo, %zu SFX voices)", kSampleRate, Impl::kSfxVoicePool);
 
-    // Synthesize ambient BGM loops & scan for custom WAV asynchronously so startup never stalls.
+    // Soundtrack streaming runs on its own thread so startup and the UI thread never stall.
     m_impl->stopWorker = false;
-    m_impl->bgmThread = std::thread([impl = m_impl]() {
-        // Build the initially selected track first so music fades in almost immediately.
-        int firstTrack = 0;
-        {
-            std::lock_guard<std::mutex> lk(impl->mutex);
-            firstTrack = impl->settings.bgmTrack;
-        }
-        auto loadTrack = [&](int idx) {
-            if (impl->stopWorker.load()) return;
-            PcmBuffer buf;
-            std::string customName;
-            if (idx == static_cast<int>(core::BgmTrack::CustomWav)) {
-                const std::wstring wavPath = FindCustomWav();
-                if (!wavPath.empty() && LoadWavFile(wavPath, buf)) {
-                    const size_t slash = wavPath.find_last_of(L"\\/");
-                    customName = paths::ToUtf8(slash != std::wstring::npos ? wavPath.substr(slash + 1) : wavPath);
-                    XBV_LOG_INFO("Audio: loaded custom WAV '%s' (%u Hz, %u ch)", customName.c_str(), buf.sampleRate,
-                                 buf.channels);
-                }
-            } else {
-                buf = SynthBgm(static_cast<core::BgmTrack>(idx));
-            }
-            if (impl->stopWorker.load()) return;
-            std::lock_guard<std::mutex> lk(impl->mutex);
-            if (!customName.empty()) impl->customWavName = customName;
-            if (!buf.samples.empty()) {
-                impl->bgmBuffers[idx] = std::move(buf);
-                impl->bgmReady[idx] = true;
-                if (impl->settings.bgmTrack == idx) impl->StartBgmLocked(idx);
-            }
-        };
-
-        loadTrack(firstTrack);
-        for (int idx = 0; idx < static_cast<int>(core::BgmTrack::Count); ++idx) {
-            if (idx != firstTrack) loadTrack(idx);
-        }
-    });
+    m_impl->bgmThread = std::thread([impl = m_impl] { impl->MusicLoop(); });
 }
 
 void Engine::Shutdown() {
     if (!m_impl) return;
     m_impl->stopWorker = true;
+    m_impl->cv.notify_all();
     if (m_impl->bgmThread.joinable()) m_impl->bgmThread.join();
 
     std::lock_guard<std::mutex> lock(m_impl->mutex);
-    m_impl->StopBgmLocked();
     for (size_t i = 0; i < Impl::kSfxVoicePool; ++i) {
         if (m_impl->sfxVoices[i]) {
             m_impl->sfxVoices[i]->Stop(0);
@@ -618,29 +600,24 @@ void Engine::Shutdown() {
 
 void Engine::ApplySettings(const core::AppSettings& settings) {
     if (!m_impl) return;
-    std::lock_guard<std::mutex> lock(m_impl->mutex);
-    m_impl->settings = settings;
-    if (!m_impl->initialized) return;
-    if (!m_impl->settings.bgmEnabled || m_impl->settings.bgmVolume <= 0 || m_impl->suspended) {
-        m_impl->StopBgmLocked();
-    } else {
-        m_impl->StartBgmLocked(m_impl->settings.bgmTrack);
+    {
+        std::lock_guard<std::mutex> lock(m_impl->mutex);
+        m_impl->settings = settings;
     }
+    m_impl->cv.notify_all();  // the music thread re-evaluates on/off + volume immediately
 }
 
 void Engine::SetSuspended(bool suspended) {
     if (!m_impl) return;
-    std::lock_guard<std::mutex> lock(m_impl->mutex);
-    if (m_impl->suspended == suspended) return;
-    m_impl->suspended = suspended;
-    if (!m_impl->initialized || !m_impl->xaudio) return;
-    if (suspended) {
-        m_impl->xaudio->StopEngine();
-    } else {
-        m_impl->xaudio->StartEngine();
-        if (m_impl->settings.bgmEnabled && m_impl->settings.bgmVolume > 0)
-            m_impl->StartBgmLocked(m_impl->settings.bgmTrack);
+    {
+        std::lock_guard<std::mutex> lock(m_impl->mutex);
+        if (m_impl->suspended == suspended) return;
+        m_impl->suspended = suspended;
+        if (!m_impl->initialized || !m_impl->xaudio) return;
+        if (suspended) m_impl->xaudio->StopEngine();
+        else m_impl->xaudio->StartEngine();
     }
+    m_impl->cv.notify_all();
 }
 
 void Engine::Play(Sfx sfx, float pitchRatio) {
@@ -685,10 +662,10 @@ void Engine::Play(Sfx sfx, float pitchRatio) {
     if (SUCCEEDED(v->SubmitSourceBuffer(&xb))) v->Start(0);
 }
 
-std::string Engine::CustomWavName() const {
+std::string Engine::NowPlaying() const {
     if (!m_impl) return {};
     std::lock_guard<std::mutex> lock(m_impl->mutex);
-    return m_impl->customWavName;
+    return m_impl->nowPlaying;
 }
 
 }  // namespace xbv::audio
@@ -705,7 +682,7 @@ void Engine::Shutdown() {}
 void Engine::ApplySettings(const core::AppSettings&) {}
 void Engine::SetSuspended(bool) {}
 void Engine::Play(Sfx, float) {}
-std::string Engine::CustomWavName() const { return {}; }
+std::string Engine::NowPlaying() const { return {}; }
 
 }  // namespace xbv::audio
 

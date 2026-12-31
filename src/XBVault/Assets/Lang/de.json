@@ -173,11 +173,9 @@
     "set_sfx_vol": "Effekt-Lautstärke",
     "set_sfx_vol_desc": "Passt die Lautstärke der Navigations- und Aktionsklänge an.",
     "set_bgm": "Hintergrundmusik",
-    "set_bgm_desc": "Spielt nahtlose Ambient-Musik beim Stöbern im Store ab.",
+    "set_bgm_desc": "Spielt die Soundtrack-Playlist in Dauerschleife, während du stöberst. Schalte sie aus, um nur die Oberflächengeräusche zu behalten.",
     "set_bgm_vol": "Musik-Lautstärke",
-    "set_bgm_vol_desc": "Passt die Lautstärke der Hintergrundmusik unabhängig von Effekten an.",
-    "set_bgm_track": "Musikthema",
-    "set_bgm_track_desc": "Wähle ein integriertes Thema oder lege eine 16-Bit-WAV in LocalState\\music\\ oder E:\\xbvault-bgm.wav ab.",
+    "set_bgm_vol_desc": "Stellt die Lautstärke des Soundtracks unabhängig von den Soundeffekten ein.",
 
     "set_language": "Sprache",
     "set_language_desc": "Wechselt die Sprache sofort. Weitere .json-Dateien in Assets\\Lang werden automatisch erkannt.",
@@ -202,7 +200,7 @@
     "set_clear_img_cache": "Bild-Cache leeren",
     "set_clear_img_cache_desc": "Entfernt zwischengespeicherte Cover von Datenträger und Speicher.",
     "set_reset_defaults": "Standard wiederherstellen",
-    "set_reset_defaults_desc": "Setzt Sprache, Lautstärken, Musikthema und Darstellung auf Standard zurück.",
+    "set_reset_defaults_desc": "Setzt Sprache, Audiolautstärken und Darstellungseinstellungen auf die Standardwerte zurück.",
 
     "opt_on": "AN",
     "opt_off": "AUS",
@@ -217,10 +215,6 @@
     "opt_cached": "im Cache",
     "opt_apps": "Apps",
     "opt_found": "gefunden",
-    "track_vault": "Vault Ambient",
-    "track_neon": "Neon Horizon",
-    "track_custom": "Eigene WAV",
-    "track_custom_none": "Eigene WAV (keine)",
     "coming_soon": "bald verfügbar",
 
     "about_summary": "Nativer Konsolen-Homebrew-Store powered by Emulation Revival. Stöbere, installiere, aktualisiere und starte Apps direkt auf deiner Xbox.",

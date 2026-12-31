@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Services/Store.h"
 #include "Core/AssetClassifier.h"
+#include "Core/SelfUpdateCheck.h"
 #include "Platform/Http.h"
 #include "Platform/LocalFiles.h"
 #include "Platform/Log.h"
@@ -145,6 +146,9 @@ void Store::Start() {
     }
     m_control.Start("control");
     m_jobs.Start("jobs");
+    // Remove leftover TempState\staging files (for example after a self-update terminated
+    // the previous process mid-DoInstall via ForceTargetAppShutdown).
+    m_jobs.Post([] { paths::RemoveTree(StagingRoot()); });
     m_control.Post([this] {
         DoLoadCatalog(false);
         DoLoadOverrides();
@@ -670,6 +674,13 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
     }
 
     // 6) Install.
+    // On Xbox Dev Mode, DeferRegistrationWhenPackagesAreInUse=true stages the new
+    // package only under NT AUTHORITY\SYSTEM and neither RequestRestartAsync nor
+    // relaunching from Dev Home completes user registration (verified on Series X:
+    // 0.9.0.17 stayed registered for UserMgr2 while 0.9.1.18 remained SYSTEM-only).
+    // Using ForceShutdown (ForceTargetAppShutdown=true, Defer=false) lets the
+    // out-of-process AppXDeploymentServer terminate this process, register the new
+    // version immediately for the active user, and clean up the old version.
     UpdateJob(jobId, [&](Job& j) {
         j.stage = JobStage::Installing;
         j.progress = 0.0;
@@ -677,8 +688,10 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
         j.bytesTotal = 0;
         j.speedBytesPerSec = 0;
         j.overallProgress = overallFor(JobStage::Installing, 0.0);
-        j.message = identity && !identity->displayName.empty() ? identity->displayName + "  v" + identity->version.ToString()
-                                                                : main->name;
+        j.message = isSelf ? "Applying update (app will close/restart)..."
+                           : (identity && !identity->displayName.empty()
+                                  ? identity->displayName + "  v" + identity->version.ToString()
+                                  : main->name);
     });
     auto install = [&](const std::wstring& path) {
         return pkg::Install(
@@ -692,7 +705,7 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
                     },
                     /*throttle=*/true);
             },
-            isSelf ? pkg::InstallMode::DeferIfInUse : pkg::InstallMode::ForceShutdown);
+            pkg::InstallMode::ForceShutdown);
     };
     pkg::Result r = install(mainPath);
 
@@ -781,34 +794,29 @@ void Store::DoCheckSelfUpdate() {
         });
         return;
     }
-    const auto doc = nlohmann::json::parse(r.body, nullptr, false);
-    if (!r.ok || !doc.is_object()) {
+    if (!r.ok) {
         Publish([&](StoreSnapshot& s) {
             s.self.state = SelfUpdate::State::Failed;
-            s.self.message = r.ok ? "unexpected GitHub response" : r.error;
+            s.self.message = r.error;
         });
         return;
     }
-    const std::string tag = doc.value("tag_name", "");
-    auto latest = core::Version::Parse(tag);
-    // CI names the asset XBHomebrewVault-UWP_<a.b.c.d>_x64.zip; its 4-part version is
-    // more precise than the tag (v0.2.0), so prefer it when present.
-    if (doc.contains("assets") && doc["assets"].is_array()) {
-        static const std::regex verRe(R"(_(\d+\.\d+\.\d+\.\d+)_)");
-        for (const auto& asset : doc["assets"]) {
-            const std::string name = asset.value("name", "");
-            std::smatch m;
-            if (std::regex_search(name, m, verRe))
-                if (auto v = core::Version::Parse(m[1].str()); v && (!latest || *latest < *v)) latest = v;
-        }
+    const core::SelfUpdateRelease parsed = core::ParseSelfUpdateRelease(r.body, self.version);
+    if (!parsed.ok) {
+        Publish([&](StoreSnapshot& s) {
+            s.self.state = SelfUpdate::State::Failed;
+            s.self.message = parsed.error;
+        });
+        return;
     }
     Publish([&](StoreSnapshot& s) {
-        s.self.releaseUrl = doc.value("html_url", "");
-        s.self.latest = latest ? latest->ToString() : tag;
-        s.self.state = latest && self.version < *latest ? SelfUpdate::State::Available : SelfUpdate::State::UpToDate;
+        s.self.releaseUrl = parsed.releaseUrl;
+        s.self.latest = parsed.latestVersion;
+        s.self.state = parsed.updateAvailable ? SelfUpdate::State::Available : SelfUpdate::State::UpToDate;
         s.self.message.clear();
     });
-    XBV_LOG_INFO("self-update: running %s, latest %s", self.version.ToString().c_str(), tag.c_str());
+    XBV_LOG_INFO("self-update: running %s, latest %s (tag %s)", self.version.ToString().c_str(),
+                 parsed.latestVersion.c_str(), parsed.tagName.c_str());
 }
 
 void Store::InstallSelfUpdate() {

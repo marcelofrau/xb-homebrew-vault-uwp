@@ -90,7 +90,7 @@
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>windowsapp.lib;d3d11.lib;dxgi.lib;windowscodecs.lib;ws2_32.lib;xaudio2.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>windowsapp.lib;d3d11.lib;dxgi.lib;windowscodecs.lib;ws2_32.lib;xaudio2.lib;mfplat.lib;mfreadwrite.lib;mfuuid.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Windows</SubSystem>
       <!-- 1 MiB default stack is too small for some WinRT/regex paths (xbox-uwp-lab devmode-limitations.md:73). -->
       <StackReserveSize>8388608</StackReserveSize>
@@ -109,7 +109,9 @@
     <ClInclude Include="Core\Catalog.h" />
     <ClInclude Include="Core\Installed.h" />
     <ClInclude Include="Core\Overrides.h" />
+    <ClInclude Include="Core\Playlist.h" />
     <ClInclude Include="Core\QrCode.h" />
+    <ClInclude Include="Core\SelfUpdateCheck.h" />
     <ClInclude Include="Core\Settings.h" />
     <ClInclude Include="Core\Version.h" />
     <ClInclude Include="Gfx\D3D11Context.h" />
@@ -143,7 +145,9 @@
     <ClCompile Include="Core\Catalog.cpp" />
     <ClCompile Include="Core\Installed.cpp" />
     <ClCompile Include="Core\Overrides.cpp" />
+    <ClCompile Include="Core\Playlist.cpp" />
     <ClCompile Include="Core\QrCode.cpp" />
+    <ClCompile Include="Core\SelfUpdateCheck.cpp" />
     <ClCompile Include="Core\Settings.cpp" />
     <ClCompile Include="Core\Version.cpp" />
     <ClCompile Include="Gfx\D3D11Context.cpp" />
@@ -193,6 +197,7 @@
     <None Include="Assets\Fonts\*.ttf"><DeploymentContent>true</DeploymentContent></None>
     <None Include="Assets\Fonts\licenses\*.txt"><DeploymentContent>true</DeploymentContent></None>
     <None Include="Assets\Lang\*.json"><DeploymentContent>true</DeploymentContent></None>
+    <None Include="Assets\Music\*.m4a"><DeploymentContent>true</DeploymentContent></None>
   </ItemGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

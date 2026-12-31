@@ -28,7 +28,6 @@ int SnapRotateSec(int sec) {
 void AppSettings::Clamp() {
     sfxVolume = (std::clamp)((sfxVolume + 5) / 10 * 10, 0, 100);
     bgmVolume = (std::clamp)((bgmVolume + 5) / 10 * 10, 0, 100);
-    bgmTrack = (std::clamp)(bgmTrack, 0, static_cast<int>(BgmTrack::Count) - 1);
     if (language.empty() || language.size() > 16) language = "en";
     featuredRotateSec = SnapRotateSec(featuredRotateSec);
 }
@@ -43,7 +42,6 @@ std::string AppSettings::ToJson() const {
         {"sfxVolume", copy.sfxVolume},
         {"bgmEnabled", copy.bgmEnabled},
         {"bgmVolume", copy.bgmVolume},
-        {"bgmTrack", copy.bgmTrack},
         {"animatedBg", copy.animatedBg},
         {"featuredRotateSec", copy.featuredRotateSec},
         {"showExperimental", copy.showExperimental},
@@ -61,7 +59,6 @@ AppSettings AppSettings::FromJson(const std::string& jsonStr) {
         if (j.contains("sfxVolume") && j["sfxVolume"].is_number_integer()) s.sfxVolume = j["sfxVolume"].get<int>();
         if (j.contains("bgmEnabled") && j["bgmEnabled"].is_boolean()) s.bgmEnabled = j["bgmEnabled"].get<bool>();
         if (j.contains("bgmVolume") && j["bgmVolume"].is_number_integer()) s.bgmVolume = j["bgmVolume"].get<int>();
-        if (j.contains("bgmTrack") && j["bgmTrack"].is_number_integer()) s.bgmTrack = j["bgmTrack"].get<int>();
         if (j.contains("animatedBg") && j["animatedBg"].is_boolean()) s.animatedBg = j["animatedBg"].get<bool>();
         if (j.contains("featuredRotateSec") && j["featuredRotateSec"].is_number_integer())
             s.featuredRotateSec = j["featuredRotateSec"].get<int>();

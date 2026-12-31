@@ -3,20 +3,17 @@
 #include "Core/Settings.h"
 
 using xbv::core::AppSettings;
-using xbv::core::BgmTrack;
 
 TEST_CASE("Settings", "clamps volumes, track, language, and snaps rotate interval") {
     AppSettings s;
     s.sfxVolume = 133;
     s.bgmVolume = -15;
-    s.bgmTrack = 99;
     s.language = "";
     s.featuredRotateSec = 17;  // nearest allowed in {0, 8, 12, 20, 30} is 20
     s.Clamp();
 
     CHECK_EQ(s.sfxVolume, 100);
     CHECK_EQ(s.bgmVolume, 0);
-    CHECK_EQ(s.bgmTrack, static_cast<int>(BgmTrack::Count) - 1);
     CHECK_EQ(s.language, std::string("en"));
     CHECK_EQ(s.featuredRotateSec, 20);
 
@@ -36,7 +33,6 @@ TEST_CASE("Settings", "round-trips cleanly through JSON and survives malformed i
     orig.sfxVolume = 60;
     orig.bgmEnabled = true;
     orig.bgmVolume = 30;
-    orig.bgmTrack = static_cast<int>(BgmTrack::NeonHorizon);
     orig.animatedBg = false;
     orig.featuredRotateSec = 30;
     orig.showExperimental = false;
@@ -48,7 +44,6 @@ TEST_CASE("Settings", "round-trips cleanly through JSON and survives malformed i
     CHECK_EQ(parsed.sfxVolume, 60);
     CHECK_TRUE(parsed.bgmEnabled);
     CHECK_EQ(parsed.bgmVolume, 30);
-    CHECK_EQ(parsed.bgmTrack, static_cast<int>(BgmTrack::NeonHorizon));
     CHECK_FALSE(parsed.animatedBg);
     CHECK_EQ(parsed.featuredRotateSec, 30);
     CHECK_FALSE(parsed.showExperimental);
@@ -57,6 +52,11 @@ TEST_CASE("Settings", "round-trips cleanly through JSON and survives malformed i
     const AppSettings bad = AppSettings::FromJson("{not valid json");
     CHECK_EQ(bad.language, std::string("en"));
     CHECK_EQ(bad.sfxVolume, 80);
+
+    // Legacy settings.json written by older builds (with bgmTrack) still loads.
+    const AppSettings legacy = AppSettings::FromJson(R"({"bgmTrack": 2, "bgmVolume": 20, "language": "es"})");
+    CHECK_EQ(legacy.bgmVolume, 20);
+    CHECK_EQ(legacy.language, std::string("es"));
 
     const AppSettings arr = AppSettings::FromJson("[1, 2, 3]");
     CHECK_EQ(arr.featuredRotateSec, 12);

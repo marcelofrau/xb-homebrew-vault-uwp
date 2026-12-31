@@ -5,20 +5,12 @@
 
 namespace xbv::core {
 
-enum class BgmTrack : int {
-    VaultAmbient = 0,
-    NeonHorizon = 1,
-    CustomWav = 2,
-    Count = 3,
-};
-
 struct AppSettings {
     // Audio
     bool sfxEnabled = true;
     int sfxVolume = 80;  // 0..100 in steps of 10
     bool bgmEnabled = true;
-    int bgmVolume = 45;  // 0..100 in steps of 10
-    int bgmTrack = static_cast<int>(BgmTrack::VaultAmbient);
+    int bgmVolume = 45;  // 0..100 in steps of 10 (soundtrack playlist volume)
 
     // Appearance, language & browsing
     std::string language = "en";   // locale code matching Assets\Lang\<code>.json ("en", "pt-BR", "es", ...)

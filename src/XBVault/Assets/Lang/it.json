@@ -173,11 +173,9 @@
     "set_sfx_vol": "Volume effetti",
     "set_sfx_vol_desc": "Regola il volume degli effetti sonori di navigazione e azione.",
     "set_bgm": "Musica di sottofondo",
-    "set_bgm_desc": "Riproduce musica ambientale continua durante la navigazione.",
+    "set_bgm_desc": "Riproduce la playlist della colonna sonora in loop mentre navighi. Disattivala per tenere solo i suoni dell'interfaccia.",
     "set_bgm_vol": "Volume musica",
-    "set_bgm_vol_desc": "Regola il volume della musica indipendentemente dagli effetti sonori.",
-    "set_bgm_track": "Tema musicale",
-    "set_bgm_track_desc": "Cambia tema integrato o copia un .wav PCM 16-bit in LocalState\\music\\ o E:\\xbvault-bgm.wav.",
+    "set_bgm_vol_desc": "Regola il volume della colonna sonora indipendentemente dagli effetti sonori.",
 
     "set_language": "Lingua",
     "set_language_desc": "Cambia subito la lingua dell'interfaccia. Aggiungi file .json in Assets\\Lang per altre lingue.",
@@ -202,7 +200,7 @@
     "set_clear_img_cache": "Svuota cache immagini",
     "set_clear_img_cache_desc": "Cancella le copertine in cache da disco e memoria per riscaricarle.",
     "set_reset_defaults": "Ripristina predefiniti",
-    "set_reset_defaults_desc": "Ripristina lingua, volumi, tema musicale e aspetto ai valori predefiniti.",
+    "set_reset_defaults_desc": "Ripristina lingua, volumi audio e preferenze di aspetto ai valori predefiniti.",
 
     "opt_on": "ON",
     "opt_off": "OFF",
@@ -217,10 +215,6 @@
     "opt_cached": "in cache",
     "opt_apps": "app",
     "opt_found": "trovati",
-    "track_vault": "Vault Ambient",
-    "track_neon": "Neon Horizon",
-    "track_custom": "WAV pers.",
-    "track_custom_none": "WAV pers. (nessuno)",
     "coming_soon": "in arrivo",
 
     "about_summary": "Store homebrew nativo per console basato su Emulation Revival. Esplora, installa, aggiorna e avvia app direttamente su Xbox.",

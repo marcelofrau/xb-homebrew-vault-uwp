@@ -93,7 +93,8 @@ $requiredAssets = @(
     'Fonts\Oxanium-Regular.ttf', 'Fonts\Oxanium-Bold.ttf',
     'Fonts\Barlow-Medium.ttf', 'Fonts\Barlow-SemiBold.ttf',
     'Fonts\BarlowCondensed-Medium.ttf', 'Fonts\BarlowCondensed-SemiBold.ttf',
-    'Fonts\ShareTechMono-Regular.ttf'
+    'Fonts\ShareTechMono-Regular.ttf',
+    'Music\bgmusic_01.m4a', 'Music\bgmusic_02.m4a', 'Music\bgmusic_03.m4a'
 )
 $missingAssets = @($requiredAssets | Where-Object { -not (Test-Path -LiteralPath (Join-Path $assets $_)) })
 if ($missingAssets.Count -gt 0) {

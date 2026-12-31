@@ -122,7 +122,7 @@ powered by the [Emulation Revival](https://emulationrevival.github.io) catalog.
    - **LB / RB** switch blades (Browse, Installed, Downloads, Settings, About).
    - **A** selects / installs / launches; **B** goes back; **X / Y / Menu** contextual actions shown in the bottom bar.
    - Change UI language (English, Português, Español, Français, Italiano, Deutsch) and audio/BGM in **Settings**.
-6. Optional: drop a custom 16-bit PCM ``.wav`` into ``LocalState\music\`` or ``E:\xbvault-bgm.wav`` to play your own background music.
+6. Optional: drop additional `.m4a`, `.mp3`, or `.wav` tracks into ``LocalState\music\`` to append them to the soundtrack playlist, or turn background music off in **Settings -> Audio**.
 
 ## Windows 10/11 (PC)
 

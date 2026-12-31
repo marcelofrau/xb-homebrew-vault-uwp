@@ -60,7 +60,9 @@
     <ClCompile Include="$(AppSrc)Core\Catalog.cpp" />
     <ClCompile Include="$(AppSrc)Core\Installed.cpp" />
     <ClCompile Include="$(AppSrc)Core\Overrides.cpp" />
+    <ClCompile Include="$(AppSrc)Core\Playlist.cpp" />
     <ClCompile Include="$(AppSrc)Core\QrCode.cpp" />
+    <ClCompile Include="$(AppSrc)Core\SelfUpdateCheck.cpp" />
     <ClCompile Include="$(AppSrc)Core\Settings.cpp" />
     <ClCompile Include="$(AppSrc)Core\Version.cpp" />
     <ClCompile Include="$(AppSrc)Gfx\TextureCache.cpp" />
