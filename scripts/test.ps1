@@ -149,6 +149,7 @@ $overallStr = $overallPct.ToString('F2', $inv)
 $minStr = $MinCoverage.ToString('F2', $inv)
 Write-Host ''
 $rows | Format-Table -AutoSize | Out-String | Write-Host
+Write-Host "Coverage scope: instrumented source files linked into XBVaultTests, not the entire application."
 Write-Host "Total line coverage: ${overallStr}% ($totalCovered/$totalValid lines) — threshold: ${minStr}%" `
     -ForegroundColor $(if ($overallPct -ge $MinCoverage) { 'Green' } else { 'Red' })
 Write-Host "Cobertura report: $covXml"

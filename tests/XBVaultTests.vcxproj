@@ -35,7 +35,7 @@
     <ClCompile>
       <PreprocessorDefinitions>_CONSOLE;UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;IMGUI_DISABLE_OBSOLETE_FUNCTIONS;XBV_UI_PREVIEW;XBV_REPO_ROOT_W=L"$(RepoRoot.Replace('\', '\\'))";%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Configuration)' == 'Release'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(AppSrc);$(RepoRoot)third_party;$(RepoRoot)third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(AppSrc);$(RepoRoot)third_party;$(RepoRoot)third_party\imgui;$(RepoRoot)third_party\spdlog\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalOptions>/utf-8 /bigobj /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
@@ -62,6 +62,7 @@
     <ClCompile Include="$(AppSrc)pch.cpp"><PrecompiledHeader>Create</PrecompiledHeader></ClCompile>
     <ClCompile Include="main.cpp" />
     <ClCompile Include="test_version.cpp" />
+    <ClCompile Include="test_package_diagnostics.cpp" />
     <ClCompile Include="test_package_identity.cpp" />
     <ClCompile Include="test_asset_classifier.cpp" />
     <ClCompile Include="test_catalog.cpp" />
@@ -69,6 +70,7 @@
     <ClCompile Include="test_installed.cpp" />
     <ClCompile Include="test_playlist.cpp" />
     <ClCompile Include="test_qrcode.cpp" />
+    <ClCompile Include="test_relay.cpp" />
     <ClCompile Include="test_self_update.cpp" />
     <ClCompile Include="test_settings.cpp" />
     <ClCompile Include="test_anim.cpp" />
@@ -77,6 +79,7 @@
     <ClCompile Include="test_paths_log.cpp" />
     <!-- Modules under test -->
     <ClCompile Include="$(AppSrc)Core\Version.cpp" />
+    <ClCompile Include="$(AppSrc)Core\PackageDiagnostics.cpp" />
     <ClCompile Include="$(AppSrc)Core\PackageIdentity.cpp" />
     <ClCompile Include="$(AppSrc)Core\AssetClassifier.cpp" />
     <ClCompile Include="$(AppSrc)Core\Catalog.cpp" />
@@ -84,6 +87,7 @@
     <ClCompile Include="$(AppSrc)Core\Installed.cpp" />
     <ClCompile Include="$(AppSrc)Core\Playlist.cpp" />
     <ClCompile Include="$(AppSrc)Core\QrCode.cpp" />
+    <ClCompile Include="$(AppSrc)Core\RelayProtocol.cpp" />
     <ClCompile Include="$(AppSrc)Core\SelfUpdateCheck.cpp" />
     <ClCompile Include="$(AppSrc)Core\Settings.cpp" />
     <ClCompile Include="$(AppSrc)Ui\Anim.cpp" />

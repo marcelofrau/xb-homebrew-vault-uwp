@@ -187,6 +187,49 @@ Keyboard::Result Keyboard::Frame(ImDrawList* dl, const Fonts& f, const input::Ac
     m_glide.To(focusRect, 10.0f, ImGui::GetIO().DeltaTime, 26.0f);
     dl->AddRectFilled(m_glide.r.min, m_glide.r.max, IM_COL32(255, 255, 255, 0x40), 10.0f);
     dl->AddRect(m_glide.r.min, m_glide.r.max, IM_COL32(255, 255, 255, 0xEE), 10.0f, 3.0f);
+
+    // Supported formats & sources info card beneath the URL keyboard.
+    if (m_mode == Mode::Url) {
+        const float keysBottom = top + static_cast<float>(rows.size()) * (keyH + gap) - gap;
+        const float cardTop = keysBottom + 24.0f;
+        const float cardH = (std::min)(144.0f, (std::max)(112.0f, box.max.y - cardTop));
+        if (cardTop + 96.0f <= box.max.y) {
+            const draw::Rect info{ImVec2(field.min.x, cardTop), ImVec2(field.max.x, cardTop + cardH)};
+            dl->AddRectFilled(info.min, info.max, IM_COL32(8, 14, 24, 155), 14.0f);
+            dl->AddRectFilled(info.min, ImVec2(info.min.x + 5.0f, info.max.y), pal.color, 14.0f, ImDrawFlags_RoundLeft);
+            dl->AddRect(info.min, info.max, IM_COL32(255, 255, 255, 30), 14.0f, 1.0f);
+
+            const float ix = info.min.x + 24.0f;
+            float iy = info.min.y + 16.0f;
+            draw::TrackedText(dl, f.displayBold, th::kFontSmall - 2, ImVec2(ix, iy), pal.light,
+                              T(S::UrlSupportedTitle), 2.4f);
+            iy += 28.0f;
+
+            // Format & source pills
+            static const char* kFormats[] = {".MSIX", ".APPX", ".MSIXBUNDLE", ".APPXBUNDLE", ".ZIP"};
+            static const char* kSources[] = {"GitHub", "GoFile", "Google Drive", "OneDrive"};
+            float px = ix;
+            const ImU32 fmtBg = (pal.color & ~IM_COL32_A_MASK) | (72u << IM_COL32_A_SHIFT);
+            const ImU32 srcBg = IM_COL32(255, 255, 255, 22);
+            for (const char* tag : kFormats) {
+                const float pw = draw::PillWidth(f.mono, th::kFontSmall - 3, tag);
+                if (px + pw > info.max.x - 20.0f) break;
+                draw::Pill(dl, f.mono, th::kFontSmall - 3, ImVec2(px, iy), fmtBg, pal.ink, tag);
+                px += pw + 8.0f;
+            }
+            px += 6.0f;
+            for (const char* tag : kSources) {
+                const float pw = draw::PillWidth(f.bodyBold, th::kFontSmall - 3, tag);
+                if (px + pw > info.max.x - 20.0f) break;
+                draw::Pill(dl, f.bodyBold, th::kFontSmall - 3, ImVec2(px, iy), srcBg,
+                           IM_COL32(0xD8, 0xE4, 0xF0, 235), tag);
+                px += pw + 8.0f;
+            }
+            iy += 38.0f;
+            draw::Paragraph(dl, f.body, th::kFontSmall + 1, ImVec2(ix, iy), IM_COL32(0xC8, 0xD4, 0xE0, 215),
+                            T(S::UrlSupportedDesc), info.W() - 44.0f, 2);
+        }
+    }
     return Result::None;
 }
 

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Ui/Shell.h"
 #include "Gfx/TextureCache.h"
+#include "Platform/Log.h"
 #include "Platform/PackageService.h"
 #include "Platform/Paths.h"
 #include "Ui/BladeArt.h"
@@ -165,6 +166,7 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
     if (!m_qrOpen && in.Has(Action::PrevBlade)) m_blade = (std::max)(0, m_blade - 1);
     if (!m_qrOpen && in.Has(Action::NextBlade)) m_blade = (std::min)(BladeCount - 1, m_blade + 1);
     if (m_blade != prevBlade) {
+        XBV_LOG_DEBUG("ui: blade switch %d -> %d (%s)", prevBlade, m_blade, T(kBladeNames[m_blade]));
         PlaySfx(m_blade < prevBlade ? audio::Sfx::BladeLeft : audio::Sfx::BladeRight);
     }
     if (m_blade != m_lastBlade) {  // leaving a blade closes its sub-pages
@@ -190,8 +192,13 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
     if (!m_animInit) {
         m_bladeTween.Snap(static_cast<float>(m_blade));
         m_palFrom = m_palTo = m_pal = palOf(m_blade);
-        m_introStart = time;
+        m_introWaitStart = time;
         m_animInit = true;
+    }
+    if (m_introStart < 0.0) {
+        const bool logoReady = m_logoUrl.empty() || !m_textures ||
+                               m_textures->Get(m_logoUrl) != ImTextureID_Invalid || m_textures->Failed(m_logoUrl);
+        if (logoReady || (time - m_introWaitStart) >= 0.4) m_introStart = time;
     }
     if (m_bladeTween.to != static_cast<float>(m_blade)) {
         m_palFrom = m_pal;
@@ -233,7 +240,7 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
     }
 
     constexpr float kIntroDuration = 1.15f;
-    const float introElapsed = m_introStart >= 0.0 ? static_cast<float>(time - m_introStart) : kIntroDuration;
+    const float introElapsed = m_introStart >= 0.0 ? static_cast<float>(time - m_introStart) : 0.0f;
     const bool inIntro = introElapsed >= 0.0f && introElapsed < kIntroDuration;
 
     DrawBackground(c.dl, c.time);
@@ -332,14 +339,18 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
 }
 
 void Shell::DrawLogo(ImDrawList* dl, ImVec2 center, float size, double time) {
+    (void)time;
     ImVec2 texSize;
     const ImTextureID tex = m_logoUrl.empty() ? ImTextureID_Invalid : m_textures->Get(m_logoUrl, &texSize);
     if (tex != ImTextureID_Invalid) {
         const float h = size * 0.5f;
         dl->AddImage(ImTextureRef(tex), ImVec2(center.x - h, center.y - h), ImVec2(center.x + h, center.y + h));
-    } else {  // fallback while loading / if the asset is missing
-        draw::VaultDial(dl, center, size * 0.46f, IM_COL32(0x1A, 0x1A, 0x1A, 255), IM_COL32(0xE8, 0xF5, 0xD0, 255),
-                        static_cast<float>(time * 0.25));
+    } else if (m_logoUrl.empty() || !m_textures || m_textures->Failed(m_logoUrl)) {
+        // Minimal brand orb only if the packaged PNG is genuinely missing (never flash
+        // a placeholder while async WIC decode is still in flight on frame 0).
+        const float r = size * 0.46f;
+        dl->AddCircleFilled(center, r, IM_COL32(0x16, 0x38, 0x1A, 255), 32);
+        dl->AddCircle(center, r, IM_COL32(0x98, 0xE0, 0x34, 220), 32, 2.5f);
     }
 }
 
@@ -480,6 +491,44 @@ void Shell::DrawHeader(Ctx& c, bool gamepadConnected, bool hideLogo) {
     const ImVec2 vs = draw::Measure(m_f.mono, th::kFontSmall, ver.c_str());
     dl->AddText(m_f.mono, th::kFontSmall, ImVec2(rx - vs.x, y + 36.0f), verCol, ver.c_str());
 
+    // Live Companion Relay status pill to the left of the storage/version block.
+    // When offline, shows a continuous smooth rotating spinner to indicate automatic LAN retries.
+    float relayLeft = rx - (std::max)(ts.x, vs.x) - 28.0f;
+    {
+        const bool connected = c.snap->relay.connected;
+        std::string rTxt;
+        if (connected) {
+            std::string host = c.snap->relay.DisplayLabel();
+            if (host.size() > 22) host = host.substr(0, 21) + "...";
+            rTxt = std::string(T(S::RelayConnectedBadge)) + ": " + host;
+        } else {
+            rTxt = T(S::RelayOfflineBadge);
+        }
+        const float textW = draw::Measure(m_f.displayBold, th::kFontSmall - 2, rTxt.c_str()).x;
+        const float ph = 34.0f;
+        const float pw = textW + 44.0f;
+        const float px = relayLeft - pw;
+        const float py = y + 16.0f;
+        relayLeft = px;
+        const ImU32 bgCol = connected ? IM_COL32(0x10, 0x36, 0x1E, 232) : IM_COL32(0x36, 0x22, 0x0A, 228);
+        const ImU32 bdCol = connected ? IM_COL32(0x46, 0xD6, 0x6E, 210) : IM_COL32(0xF5, 0xB8, 0x3D, 195);
+        const ImU32 txtCol = connected ? IM_COL32(0xB8, 0xFC, 0xC8, 255) : IM_COL32(0xFF, 0xDF, 0x98, 255);
+        dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + ph), bgCol, ph * 0.5f);
+        dl->AddRect(ImVec2(px, py), ImVec2(px + pw, py + ph), bdCol, ph * 0.5f, 1.35f);
+        const ImVec2 ic(px + 18.0f, py + ph * 0.5f);
+        if (connected) {
+            dl->AddCircleFilled(ic, 5.0f, IM_COL32(0x46, 0xEE, 0x76, 255), 16);
+        } else {
+            dl->AddCircle(ic, 6.8f, IM_COL32(0xFF, 0xBE, 0x44, 72), 18, 2.0f);
+            const float a0 = static_cast<float>(c.time * 4.4);
+            dl->PathClear();
+            dl->PathArcTo(ic, 6.8f, a0, a0 + 3.6f, 14);
+            dl->PathStroke(IM_COL32(0xFF, 0xCE, 0x54, 245), 2.2f, ImDrawFlags_None);
+        }
+        dl->AddText(m_f.displayBold, th::kFontSmall - 2, ImVec2(px + 32.0f, py + (ph - (th::kFontSmall - 2)) * 0.5f - 1.0f),
+                    txtCol, rTxt.c_str());
+    }
+
     const char* status = nullptr;
     switch (c.snap->catalogStatus) {
         case svc::CatalogStatus::Loading: status = T(S::LoadingCatalog); break;
@@ -491,7 +540,7 @@ void Shell::DrawHeader(Ctx& c, bool gamepadConnected, bool hideLogo) {
         const ImU32 statusCol = c.snap->catalogStatus == svc::CatalogStatus::Error ? IM_COL32(0xFF, 0x8A, 0x7A, 255)
                                                                                    : IM_COL32(0xFF, 0xC6, 0x6D, 255);
         const ImVec2 ss = draw::Measure(m_f.bodyBold, th::kFontSmall, status);
-        dl->AddText(m_f.bodyBold, th::kFontSmall, ImVec2(rx - ss.x - vs.x - 36.0f, y + 36.0f), statusCol, status);
+        dl->AddText(m_f.bodyBold, th::kFontSmall, ImVec2(relayLeft - ss.x - 20.0f, y + 22.0f), statusCol, status);
     }
 }
 
@@ -622,32 +671,49 @@ void Shell::DrawToast(Ctx& c) {
         m_seenToast = c.snap->toastSerial;
         m_toastText = c.snap->toast;
         m_toastShownAt = c.time;
-        m_toastUntil = c.time + 4.0;
+        // Longer diagnostic messages (e.g. Device Portal uninstall/conflict guidance) stay up longer so they can be read on TV.
+        const double duration = m_toastText.size() > 56 ? 8.0 : 4.2;
+        m_toastUntil = c.time + duration;
     }
     if (m_toastText.empty() || c.time > m_toastUntil) return;
     // Slides down from under the title bar, fades out at the end.
     const float in = anim::EaseBlade(static_cast<float>((c.time - m_toastShownAt) / 0.35));
     const float out = (std::min)(1.0f, static_cast<float>((m_toastUntil - c.time) / 0.4));
     const float a = in * out;
-    const ImVec2 ts = draw::Measure(m_f.bodyBold, th::kFontBody, m_toastText.c_str());
-    const float w = ts.x + 56.0f, h = ts.y + 26.0f;
+    const float maxBoxW = 1420.0f;
+    const ImVec2 ts = draw::Measure(m_f.body, th::kFontBody, m_toastText.c_str());
+    const bool multiline = ts.x + 60.0f > maxBoxW;
+    const float w = multiline ? maxBoxW : (ts.x + 60.0f);
+    const float h = multiline ? (th::kFontBody * 2.0f + 34.0f) : (ts.y + 26.0f);
     const ImVec2 min((th::kWidth - w) * 0.5f, th::kTopBarH + 14.0f - (1.0f - in) * 40.0f);
     const int start = c.dl->VtxBuffer.Size;
-    c.dl->AddRectFilled(min, ImVec2(min.x + w, min.y + h), IM_COL32(0x0D, 0x11, 0x17, 240), 10.0f);
-    c.dl->AddRectFilled(min, ImVec2(min.x + 6.0f, min.y + h), m_pal.color, 10.0f, ImDrawFlags_RoundLeft);
-    c.dl->AddText(m_f.bodyBold, th::kFontBody, ImVec2(min.x + 30.0f, min.y + 13.0f), IM_COL32(0xF0, 0xF0, 0xF0, 255),
-                  m_toastText.c_str());
+    c.dl->AddRectFilled(min, ImVec2(min.x + w, min.y + h), IM_COL32(0x0D, 0x11, 0x17, 245), 12.0f);
+    c.dl->AddRect(min, ImVec2(min.x + w, min.y + h), IM_COL32(255, 255, 255, 42), 12.0f, 1.25f);
+    c.dl->AddRectFilled(min, ImVec2(min.x + 6.0f, min.y + h), m_pal.color, 12.0f, ImDrawFlags_RoundLeft);
+    if (multiline) {
+        draw::Paragraph(c.dl, m_f.body, th::kFontBody, ImVec2(min.x + 28.0f, min.y + 13.0f),
+                        IM_COL32(0xF0, 0xF0, 0xF0, 255), m_toastText.c_str(), w - 52.0f, 2);
+    } else {
+        c.dl->AddText(m_f.body, th::kFontBody, ImVec2(min.x + 30.0f, min.y + 13.0f), IM_COL32(0xF0, 0xF0, 0xF0, 255),
+                      m_toastText.c_str());
+    }
     anim::Transform(c.dl, start, ImVec2(0, 0), a);
 }
 
-void Shell::OpenLinkQr(const std::string& title, const std::string& url, double time) {
+void Shell::OpenLinkQr(const std::string& title, const std::string& url, double time, const std::string& subtitle) {
     if (url.empty()) return;
     m_qrTitle = title;
+    m_qrSubtitle = subtitle;
     m_qrUrl = url;
     m_qrCode = core::QrCode::Encode(url);
     m_qrOpen = true;
     m_qrLive = false;
     m_qrOpenedAt = time;
+}
+
+void Shell::OpenRelayGuide(double time, bool fromBlockedAction) {
+    OpenLinkQr(fromBlockedAction ? T(S::RelayRequiredTitle) : T(S::RelayGuideTitle), core::kRelayGuideUrl, time,
+               T(S::RelayRequiredMsg));
 }
 
 void Shell::OpenGitHub(const svc::StoreSnapshot& snap, int itemIndex, double time) {
@@ -678,7 +744,7 @@ void Shell::DrawQrOverlay(Ctx& c) {
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(th::kWidth, th::kHeight - th::kBottomBarH),
                       IM_COL32(4, 10, 14, static_cast<int>(195 * e)));
 
-    const float cw = 940.0f, ch = 412.0f;
+    const float cw = 1060.0f, ch = m_qrSubtitle.empty() ? 412.0f : 464.0f;
     const ImVec2 cMin((th::kWidth - cw) * 0.5f, (th::kHeight - th::kBottomBarH - ch) * 0.5f);
     const Rect card{cMin, ImVec2(cMin.x + cw, cMin.y + ch)};
     const int start = dl->VtxBuffer.Size;
@@ -709,19 +775,28 @@ void Shell::DrawQrOverlay(Ctx& c) {
                     dl->AddRectFilled(ImVec2(ox + x * mod, oy + y * mod), ImVec2(ox + (x + 1) * mod, oy + (y + 1) * mod), dark);
     }
 
-    // Right: title, scan tip, and URL box (actions live cleanly in the unified bottom bar).
+    // Right: title, optional explanation, scan tip, and URL box (actions live cleanly in the unified bottom bar).
     const float rx = qRect.max.x + 40.0f;
     const float rw = card.max.x - rx - 40.0f;
-    float y = qRect.min.y + 22.0f;
-    draw::Text(dl, m_f.displayBold, th::kFontHeading + 4, ImVec2(rx, y), Ink(), m_qrTitle.c_str(), rw);
-    y += 50.0f;
-    y += draw::Paragraph(dl, m_f.body, th::kFontBody, ImVec2(rx, y), InkMuted(), T(S::QrScanHint), rw, 3) + 28.0f;
+    float y = card.min.y + 38.0f;
+    draw::Text(dl, m_f.displayBold, th::kFontHeading + 1, ImVec2(rx, y), Ink(), m_qrTitle.c_str(), rw);
+    y += 46.0f;
+    if (!m_qrSubtitle.empty()) {
+        y += draw::Paragraph(dl, m_f.body, th::kFontBody, ImVec2(rx, y), IM_COL32(0xFF, 0xE6, 0xB0, 255),
+                             m_qrSubtitle.c_str(), rw, 4) +
+             14.0f;
+        y += draw::Paragraph(dl, m_f.body, th::kFontSmall + 1, ImVec2(rx, y), InkMuted(), T(S::QrScanHint), rw, 2) +
+             16.0f;
+    } else {
+        y += draw::Paragraph(dl, m_f.body, th::kFontBody, ImVec2(rx, y), InkMuted(), T(S::QrScanHint), rw, 3) + 28.0f;
+    }
 
-    const Rect urlBox{ImVec2(rx, y), ImVec2(rx + rw, y + 84.0f)};
+    const float urlY = (std::min)(y, card.max.y - 120.0f);
+    const Rect urlBox{ImVec2(rx, urlY), ImVec2(rx + rw, urlY + 86.0f)};
     dl->AddRectFilled(urlBox.min, urlBox.max, IM_COL32(6, 12, 16, 210), 12.0f);
     dl->AddRect(urlBox.min, urlBox.max, IM_COL32(255, 255, 255, 42), 12.0f, 1.0f);
-    draw::Paragraph(dl, m_f.condensed, th::kFontBody, ImVec2(urlBox.min.x + 16.0f, urlBox.min.y + 16.0f), m_pal.light,
-                    m_qrUrl.c_str(), rw - 32.0f, 2);
+    draw::Paragraph(dl, m_f.condensed, th::kFontSmall + 2, ImVec2(urlBox.min.x + 16.0f, urlBox.min.y + 14.0f), m_pal.light,
+                    m_qrUrl.c_str(), rw - 32.0f, 3);
 
     anim::Transform(dl, start, ImVec2(0.0f, (1.0f - e) * 28.0f), e);
     c.hints = {{"A", T(S::QrOpenEdge)}, {"B", T(S::Close)}};
@@ -865,7 +940,10 @@ void Shell::DetailsPage(Ctx& c) {
         }
         if (in.Has(Action::Secondary) && inst && !uninstalling && state == core::InstallState::UpdateAvailable)
             m_store->Launch(inst->familyName);
-        if (in.Has(Action::Search) && inst && !uninstalling) ArmOrConfirmUninstall(inst->fullName, c.time);
+        if (in.Has(Action::Search) && inst && !uninstalling) {
+            if (snap.relay.connected) ArmOrConfirmUninstall(inst->fullName, c.time);
+            else OpenRelayGuide(c.time, true);
+        }
         if (in.Has(Action::Menu) && hasPage) OpenGitHub(snap, m_detailsItem, c.time);
     }
 
@@ -962,6 +1040,9 @@ void Shell::DetailsPage(Ctx& c) {
     px += draw::Pill(dl, m_f.displayBold, th::kFontSmall - 1, ImVec2(px, y), m_pal.color, IM_COL32(255, 255, 255, 255),
                      catUpper.c_str()) +
           12.0f;
+    if (item.IsPcOnly())
+        px += draw::Pill(dl, m_f.displayBold, th::kFontSmall - 1, ImVec2(px, y), WithAlpha(th::kWarning, 235),
+                         IM_COL32(0x10, 0x16, 0x10, 255), T(S::PcOnlyBadge)) + 12.0f;
     if (uninstalling) {
         const std::string unUpper = ToUpperUtf8(T(S::Uninstalling));
         const int pa = static_cast<int>(210 + 45 * std::sin(c.time * 6.0));
@@ -984,10 +1065,30 @@ void Shell::DetailsPage(Ctx& c) {
     y += 48.0f;
 
     dl->AddLine(ImVec2(tx, y), ImVec2(tx + tw, y), IM_COL32(255, 255, 255, 28), 1.0f);
-    y += 18.0f;
+    y += 14.0f;
 
-    y += draw::Paragraph(dl, m_f.body, th::kFontBody + 1, ImVec2(tx, y), Ink(), item.description.c_str(), tw, 4) +
-         18.0f;
+    if (item.IsPcOnly()) {
+        draw::Text(dl, m_f.bodyBold, th::kFontSmall, ImVec2(tx, y), WithAlpha(th::kWarning, 255),
+                   T(S::PcOnlyMessage), tw);
+        y += 38.0f;
+    } else if (!snap.relay.connected) {
+        const Rect rb{ImVec2(tx, y), ImVec2(tx + tw, y + 40.0f)};
+        dl->AddRectFilled(rb.min, rb.max, IM_COL32(0x3A, 0x24, 0x0A, 200), 10.0f);
+        dl->AddRect(rb.min, rb.max, IM_COL32(0xF5, 0xB8, 0x3D, 165), 10.0f, 1.0f);
+        const ImVec2 sc(rb.min.x + 18.0f, rb.Center().y);
+        dl->AddCircle(sc, 6.2f, IM_COL32(0xFF, 0xC2, 0x48, 72), 16, 1.8f);
+        const float a0 = static_cast<float>(c.time * 4.4);
+        dl->PathClear();
+        dl->PathArcTo(sc, 6.2f, a0, a0 + 3.5f, 14);
+        dl->PathStroke(IM_COL32(0xFF, 0xCE, 0x54, 245), 2.0f, ImDrawFlags_None);
+        draw::Text(dl, m_f.bodyBold, th::kFontSmall - 1, ImVec2(rb.min.x + 34.0f, rb.min.y + 9.0f),
+                   IM_COL32(0xFF, 0xE6, 0xB0, 255), T(S::RelayBannerHint), rb.W() - 46.0f);
+        y += 50.0f;
+    }
+
+    y += draw::Paragraph(dl, m_f.body, th::kFontBody + 1, ImVec2(tx, y), Ink(), item.description.c_str(), tw,
+                         snap.relay.connected ? 4 : 3) +
+         16.0f;
 
     // Deduplicated contributors grouped cleanly by role (e.g. "Porters: DanP142  ·  Developers: Cemu Team")
     {
@@ -1111,14 +1212,20 @@ void Shell::DetailsPage(Ctx& c) {
     if (m_detailsLinkIndex >= 0) {
         c.hints.push_back({"A", T(S::OpenQr)});
         if (inst && !uninstalling && state == core::InstallState::UpdateAvailable) c.hints.push_back({"X", T(S::Launch)});
-        if (inst && !uninstalling) c.hints.push_back({"Y", armed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
+        if (inst && !uninstalling && snap.relay.connected)
+            c.hints.push_back({"Y", armed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
         c.hints.push_back({"B", T(S::HintBack)});
     } else {
         const char* primary = PrimaryActionLabel(snap, m_detailsItem);
-        if (state == core::InstallState::Installed && !busy) primary = T(S::Launch);
+        if (!item.IsPcOnly() && state == core::InstallState::Installed && !busy) primary = T(S::Launch);
         if (!busy && !uninstalling) c.hints.push_back({"A", primary});
         if (inst && !uninstalling && state == core::InstallState::UpdateAvailable) c.hints.push_back({"X", T(S::Launch)});
-        if (inst && !uninstalling) c.hints.push_back({"Y", armed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
+        if (inst && !uninstalling) {
+            if (snap.relay.connected)
+                c.hints.push_back({"Y", armed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
+            else if (state == core::InstallState::Installed)
+                c.hints.push_back({"Y", T(S::HintRelayGuide)});
+        }
         if (hasPage) c.hints.push_back({"Menu", T(S::HintGitHub)});
         c.hints.push_back({"B", T(S::HintBack)});
     }
@@ -1138,6 +1245,10 @@ void Shell::UsbPage(Ctx& c) {
         if (in.Has(Action::Down)) m_usbIndex = (std::min)((std::max)(0, n - 1), m_usbIndex + 1);
         if (in.Has(Action::Secondary) && !snap.scanningLocal) m_store->ScanLocalPackages();
         if (in.Has(Action::Accept) && n > 0 && !snap.scanningLocal) {
+            if (!snap.relay.connected) {
+                OpenRelayGuide(c.time, true);
+                return;
+            }
             m_store->InstallFromFile(list[static_cast<size_t>(m_usbIndex)].path);
             m_usbOpen = false;
             m_blade = Downloads;
@@ -1149,17 +1260,102 @@ void Shell::UsbPage(Ctx& c) {
     ImDrawList* dl = c.dl;
     const Rect& a = c.area;
     dl->AddText(m_f.displayBold, th::kFontHeading, a.min, Ink(), T(S::UsbTitle));
+    const std::wstring extInstall = paths::ExternalInstallDir();
+    const bool hasUsb = !extInstall.empty();
+    const std::string displayFolder = hasUsb ? paths::ToUtf8(extInstall) : std::string("E:\\xb-vault\\install");
+    {
+        const float titleW = draw::Measure(m_f.displayBold, th::kFontHeading, T(S::UsbTitle)).x;
+        draw::Pill(dl, m_f.mono, th::kFontSmall - 2, ImVec2(a.min.x + titleW + 18.0f, a.min.y + 4.0f),
+                   hasUsb ? WithAlpha(m_pal.color, 95) : IM_COL32(255, 255, 255, 22),
+                   hasUsb ? Ink() : InkMuted(), displayFolder.c_str());
+    }
     if (n > 0) {
         const std::string cnt = std::to_string(n) + " " + (n == 1 ? T(S::PackagesFoundSingular) : T(S::PackagesFoundPlural));
         const float cw = draw::Measure(m_f.mono, th::kFontSmall, cnt.c_str()).x;
         dl->AddText(m_f.mono, th::kFontSmall, ImVec2(a.max.x - cw, a.min.y + 8.0f), InkMuted(), cnt.c_str());
     }
 
-    const Rect area{ImVec2(a.min.x, a.min.y + 60), a.max};
-    if (snap.scanningLocal || (!snap.scannedLocal && n == 0)) {
-        dl->AddText(m_f.body, th::kFontBody, area.min, Ink(), T(S::UsbScanning));
-    } else if (n == 0) {
-        draw::Paragraph(dl, m_f.body, th::kFontBody, area.min, Ink(), T(S::UsbNone), area.W(), 3);
+    const Rect area{ImVec2(a.min.x, a.min.y + 62), a.max};
+    const bool isScanning = snap.scanningLocal || (!snap.scannedLocal && n == 0);
+    if (isScanning || n == 0) {
+        // Centered onboarding / scanning card with vector USB emblem, folder pill, format chips and rescan cue.
+        const float cardW = (std::min)(980.0f, area.W() - 40.0f);
+        const float cardH = isScanning ? 340.0f : 436.0f;
+        const ImVec2 cc(area.Center().x, area.min.y + (area.H() - cardH) * 0.44f + cardH * 0.5f);
+        const Rect card{ImVec2(cc.x - cardW * 0.5f, cc.y - cardH * 0.5f),
+                        ImVec2(cc.x + cardW * 0.5f, cc.y + cardH * 0.5f)};
+
+        dl->AddRectFilled(ImVec2(card.min.x + 6, card.min.y + 10), ImVec2(card.max.x + 6, card.max.y + 10),
+                          IM_COL32(0, 0, 0, 75), 22.0f);
+        dl->AddRectFilled(card.min, card.max, IM_COL32(8, 14, 24, 185), 22.0f);
+        dl->AddRectFilled(card.min, ImVec2(card.max.x, card.min.y + 5.0f), m_pal.color, 22.0f, ImDrawFlags_RoundTop);
+        dl->AddRect(card.min, card.max, IM_COL32(255, 255, 255, 36), 22.0f, 1.25f);
+
+        const ImVec2 iconC(cc.x, card.min.y + 78.0f);
+        dl->AddCircleFilled(iconC, 46.0f, WithAlpha(m_pal.color, 44), 40);
+        dl->AddCircle(iconC, 46.0f, WithAlpha(m_pal.light, 110), 40, 1.5f);
+
+        if (isScanning) {
+            // Animated dual-arc spinner
+            const float a0 = static_cast<float>(c.time * 3.4);
+            dl->PathArcTo(iconC, 30.0f, a0, a0 + 2.3f, 24);
+            dl->PathStroke(m_pal.light, 4.0f, ImDrawFlags_None);
+            dl->PathArcTo(iconC, 20.0f, -a0 * 1.3f, -a0 * 1.3f + 2.0f, 20);
+            dl->PathStroke(WithAlpha(Ink(), 185), 3.0f, ImDrawFlags_None);
+
+            draw::CenteredText(dl, m_f.displayBold, th::kFontHeading + 2, ImVec2(cc.x, card.min.y + 158.0f), Ink(),
+                               T(S::UsbScanning));
+            const float pw = draw::PillWidth(m_f.mono, th::kFontBody, displayFolder.c_str());
+            draw::Pill(dl, m_f.mono, th::kFontBody, ImVec2(cc.x - pw * 0.5f, card.min.y + 198.0f),
+                       WithAlpha(m_pal.color, 95), Ink(), displayFolder.c_str());
+            draw::CenteredText(dl, m_f.body, th::kFontBody, ImVec2(cc.x, card.min.y + 272.0f), InkMuted(),
+                               T(S::UsbScanningSub));
+        } else {
+            // Clean vector USB flash drive icon
+            const ImU32 ic = hasUsb ? m_pal.light : InkMuted();
+            // Connector plug
+            dl->AddRect(ImVec2(iconC.x - 11.0f, iconC.y - 25.0f), ImVec2(iconC.x + 11.0f, iconC.y - 10.0f), ic, 2.0f,
+                        2.2f);
+            dl->AddRectFilled(ImVec2(iconC.x - 6.0f, iconC.y - 20.0f), ImVec2(iconC.x - 2.0f, iconC.y - 16.0f), ic, 1.0f);
+            dl->AddRectFilled(ImVec2(iconC.x + 2.0f, iconC.y - 20.0f), ImVec2(iconC.x + 6.0f, iconC.y - 16.0f), ic, 1.0f);
+            // Drive body
+            dl->AddRectFilled(ImVec2(iconC.x - 17.0f, iconC.y - 10.0f), ImVec2(iconC.x + 17.0f, iconC.y + 25.0f),
+                              WithAlpha(m_pal.color, hasUsb ? 115 : 40), 6.0f);
+            dl->AddRect(ImVec2(iconC.x - 17.0f, iconC.y - 10.0f), ImVec2(iconC.x + 17.0f, iconC.y + 25.0f), ic, 6.0f,
+                        2.4f);
+            dl->AddCircleFilled(ImVec2(iconC.x, iconC.y + 13.0f), 4.0f, ic, 12);
+
+            draw::CenteredText(dl, m_f.displayBold, th::kFontHeading + 2, ImVec2(cc.x, card.min.y + 154.0f), Ink(),
+                               hasUsb ? T(S::UsbEmptyTitle) : T(S::UsbNoDriveTitle));
+
+            // Prominent target folder pill
+            const float pw = draw::PillWidth(m_f.mono, th::kFontBody, displayFolder.c_str()) + 16.0f;
+            const Rect fpill{ImVec2(cc.x - pw * 0.5f, card.min.y + 188.0f),
+                             ImVec2(cc.x + pw * 0.5f, card.min.y + 230.0f)};
+            dl->AddRectFilled(fpill.min, fpill.max, WithAlpha(m_pal.color, 72), 21.0f);
+            dl->AddRect(fpill.min, fpill.max, WithAlpha(m_pal.light, 175), 21.0f, 1.5f);
+            draw::CenteredText(dl, m_f.mono, th::kFontBody, fpill.Center(), Ink(), displayFolder.c_str());
+
+            // Friendly instructions centered inside card
+            const float paraW = cardW - 110.0f;
+            const char* hintText = hasUsb ? T(S::UsbEmptyDropHint) : T(S::UsbNoDriveHint);
+            draw::Paragraph(dl, m_f.body, th::kFontBody, ImVec2(cc.x - paraW * 0.5f, card.min.y + 252.0f),
+                            IM_COL32(0xD2, 0xDC, 0xE6, 225), hintText, paraW, 3);
+
+            // Supported format pills centered
+            static const char* kFmts[] = {".MSIX", ".APPX", ".MSIXBUNDLE", ".APPXBUNDLE", ".ZIP"};
+            float totalW = 0.0f;
+            for (const char* tag : kFmts) totalW += draw::PillWidth(m_f.mono, th::kFontSmall - 2, tag) + 10.0f;
+            totalW -= 10.0f;
+            float fx = cc.x - totalW * 0.5f;
+            const float fy = card.max.y - 64.0f;
+            for (const char* tag : kFmts) {
+                const float fw = draw::PillWidth(m_f.mono, th::kFontSmall - 2, tag);
+                draw::Pill(dl, m_f.mono, th::kFontSmall - 2, ImVec2(fx, fy), IM_COL32(255, 255, 255, 22), m_pal.light,
+                           tag);
+                fx += fw + 10.0f;
+            }
+        }
     } else {
         const float rowH = 84.0f, gap = 8.0f;
         const float itemY = m_usbIndex * (rowH + gap);
@@ -1174,15 +1370,30 @@ void Shell::UsbPage(Ctx& c) {
             const auto& f = list[static_cast<size_t>(i)];
             const Rect r{ImVec2(area.min.x, y), ImVec2(area.max.x, y + rowH)};
             const bool focused = i == m_usbIndex;
-            dl->AddRectFilled(r.min, r.max, IM_COL32(8, 16, 22, 135), 12.0f);
+            dl->AddRectFilled(r.min, r.max, IM_COL32(8, 16, 22, 145), 12.0f);
             dl->AddRect(r.min, r.max, IM_COL32(255, 255, 255, 34), 12.0f, 1.0f);
             if (focused) SetFocus(c, r, 12.0f);
-            draw::Text(dl, m_f.displayBold, th::kFontHeading - 2, ImVec2(r.min.x + 20, r.min.y + 10), Ink(), f.name.c_str(), r.W() - 180);
+
+            // Extension badge on the right next to size
+            std::string extBadge;
+            if (const size_t dot = f.name.find_last_of('.'); dot != std::string::npos)
+                extBadge = ToUpperUtf8(f.name.substr(dot));
             char size[32];
             snprintf(size, sizeof(size), "%.1f MB", static_cast<double>(f.size) / (1024.0 * 1024.0));
-            draw::Text(dl, m_f.condensed, th::kFontBody - 2, ImVec2(r.min.x + 20, r.min.y + 47), InkMuted(), f.where.c_str(), r.W() - 180);
             const float sw = draw::Measure(m_f.mono, th::kFontSmall, size).x;
             dl->AddText(m_f.mono, th::kFontSmall, ImVec2(r.max.x - sw - 22, r.Center().y - 10), InkMuted(), size);
+            float rightReserve = sw + 44.0f;
+            if (!extBadge.empty()) {
+                const float bw = draw::PillWidth(m_f.mono, th::kFontSmall - 3, extBadge.c_str());
+                draw::Pill(dl, m_f.mono, th::kFontSmall - 3,
+                           ImVec2(r.max.x - rightReserve - bw, r.Center().y - (th::kFontSmall + 8.0f) * 0.5f),
+                           WithAlpha(m_pal.color, 85), Ink(), extBadge.c_str());
+                rightReserve += bw + 18.0f;
+            }
+            draw::Text(dl, m_f.displayBold, th::kFontHeading - 2, ImVec2(r.min.x + 20, r.min.y + 10), Ink(),
+                       f.name.c_str(), r.W() - rightReserve - 24.0f);
+            draw::Text(dl, m_f.condensed, th::kFontBody - 2, ImVec2(r.min.x + 20, r.min.y + 47), InkMuted(),
+                       f.where.c_str(), r.W() - rightReserve - 24.0f);
         }
         dl->PopClipRect();
     }

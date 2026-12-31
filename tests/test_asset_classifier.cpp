@@ -64,6 +64,17 @@ TEST_CASE("AssetClassifier", "returns nullopt when only invalid or non-Xbox asse
     CHECK_FALSE(SelectBestAsset({}).has_value());
 }
 
+TEST_CASE("AssetClassifier", "accepts a UWP 3DS emulator without selecting native 3DS builds") {
+    const std::vector<ReleaseAsset> assets = {
+        {"RetroArch-3ds-UWP_1.0.1.0_x64.msix", "uwp", 0},
+        {"RetroArch-3ds.zip", "3ds", 0},
+    };
+    const auto best = SelectBestAsset(assets);
+    CHECK_TRUE(best.has_value());
+    CHECK_EQ(best->url, std::string("uwp"));
+    CHECK_FALSE(SelectBestAsset({assets[1]}).has_value());
+}
+
 TEST_CASE("AssetClassifier", "selects x64 and architecture-neutral dependencies while dropping arm/x86") {
     const std::vector<ReleaseAsset> assets = {
         {"Microsoft.VCLibs.x64.14.00.appx", "u1", 1},

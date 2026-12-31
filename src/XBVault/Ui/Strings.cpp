@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Ui/Strings.h"
+#include "Core/PackageDiagnostics.h"
 #include "Platform/Log.h"
 #include "Platform/Paths.h"
 
@@ -115,10 +116,17 @@ constexpr Entry kTable[] = {
     {"self_up_to_date_short", "Up to date"},
 
     {"usb_title", "Install from USB / file"},
-    {"usb_scanning", "Scanning drives..."},
-    {"usb_none", "No .msix / .appx / .zip packages found on D:\\DevelopmentFiles or USB drives"},
+    {"usb_scanning", "Scanning USB folder..."},
+    {"usb_scanning_sub", "Looking inside xb-vault\\install for installable packages..."},
+    {"usb_none", "No packages found in xb-vault\\install"},
+    {"usb_empty_title", "No packages found yet"},
+    {"usb_empty_drop_hint", "Copy your .msix, .appx, bundle or .zip files into the USB folder above, then press X to refresh — they will appear here ready to install."},
+    {"usb_no_drive_title", "No USB drive detected"},
+    {"usb_no_drive_hint", "Connect a USB drive or external HDD to your Xbox and press X to scan. XB Homebrew Vault will create E:\\xb-vault\\install automatically."},
     {"rescan", "Rescan"},
     {"url_title", "Install from URL"},
+    {"url_supported_title", "SUPPORTED FORMATS & SOURCES"},
+    {"url_supported_desc", "Paste a direct link to a package/archive, or a GitHub repo/release URL (also supports GoFile, Google Drive & OneDrive)."},
     {"kb_shift", "Shift"},
     {"kb_cursor", "Cursor"},
     {"kb_done", "Done"},
@@ -210,7 +218,7 @@ constexpr Entry kTable[] = {
     {"set_install_url", "Install from URL"},
     {"set_install_url_desc", "Download and install an .msix, .appx, .zip, or GitHub release directly from a web or LAN URL."},
     {"set_install_file", "Install from USB / file"},
-    {"set_install_file_desc", "Scan attached USB drives and D:\\DevelopmentFiles for local homebrew packages."},
+    {"set_install_file_desc", "Install local homebrew packages placed in your USB drive's xb-vault\\install folder."},
     {"set_update_all_desc", "Queues updates for every installed homebrew app that has a newer catalog release."},
 
     {"set_self_desc", "Checks GitHub releases of XB Homebrew Vault UWP and stages in-place self-updates."},
@@ -222,6 +230,8 @@ constexpr Entry kTable[] = {
     {"set_clear_img_cache_desc", "Clears cached cover art from disk and memory so artwork re-fetches cleanly."},
     {"set_reset_defaults", "Reset settings to defaults"},
     {"set_reset_defaults_desc", "Restores language, audio volumes, and appearance preferences to defaults."},
+    {"set_restart", "Restart app"},
+    {"set_restart_desc", "Closes and relaunches XB Homebrew Vault immediately."},
 
     {"opt_on", "ON"},
     {"opt_off", "OFF"},
@@ -232,6 +242,7 @@ constexpr Entry kTable[] = {
     {"opt_all_up_to_date", "All up to date"},
     {"opt_temp_files", "Temp files"},
     {"opt_defaults", "Defaults"},
+    {"opt_restart", "Restart"},
     {"opt_ready", "ready"},
     {"opt_cached", "cached"},
     {"opt_apps", "apps"},
@@ -253,6 +264,64 @@ constexpr Entry kTable[] = {
     {"about_porters_devs", "PORTERS & DEVELOPERS"},
     {"about_catalog_libs", "CATALOG & LIBRARIES"},
     {"about_disclaimer", "Community project. Not affiliated with or endorsed by Microsoft or Xbox."},
+
+    {"toast_installed", "Installed"},
+    {"toast_uninstalled", "Uninstalled"},
+    {"toast_settings_reset", "Settings restored to defaults"},
+    {"toast_staging_cleared", "Download cache cleared"},
+    {"toast_images_cleared", "Image cache cleared"},
+    {"job_checking_assets", "Checking release assets..."},
+    {"job_copying_staging", "Copying to staging..."},
+
+    {"diag_disk_full", "Not enough space on the console (ERROR_DISK_FULL)"},
+    {"diag_open_failed", "Package could not be opened (corrupt download or invalid URI)"},
+    {"diag_not_registered", "Package is not registered for this Xbox user (likely installed via Device Portal) — remove it in Device Portal"},
+    {"diag_missing_dep", "A dependency is missing or the wrong version (VCLibs / UI.Xaml / .NET)"},
+    {"diag_reg_failed", "Package registration failed — if this app was installed via Device Portal, uninstall it there first"},
+    {"diag_install_failed", "Deployment failed — if this app was installed via Device Portal, remove it there and try again"},
+    {"diag_remove_failed", "Xbox could not uninstall this app from inside Vault (likely installed via Device Portal) — remove it in Device Portal"},
+    {"diag_already_exists", "This exact version is already installed with different contents or publisher (often via Device Portal) — uninstall it in Device Portal first"},
+    {"diag_prereq_failed", "Package prerequisites not met (unsupported OS version or architecture)"},
+    {"diag_in_use", "The app is currently running — close it first and try again"},
+    {"diag_downgrade", "A newer or conflicting version is already installed (often via Device Portal) — uninstall it in Device Portal first"},
+    {"diag_service_unavailable", "Xbox deployment service is unavailable — reboot the console and try again"},
+    {"diag_untrusted_sig", "Package signature is not trusted on this console"},
+    {"diag_access_denied", "Access denied — apps installed via Xbox Device Portal must be updated or uninstalled from Device Portal"},
+    {"diag_sign_in_required", "Sign in with an Xbox profile in Dev Home to launch apps (0x8004090a)"},
+    {"diag_split_reg", "Split user registration mismatch (Device Portal vs Vault) — remove the app in Device Portal and reinstall"},
+    {"diag_self_update", "Update XB Homebrew Vault via Xbox Device Portal (scan the release QR in Settings or About)"},
+    {"diag_uninstall_stuck", "App could not be removed from inside Vault (likely installed via Xbox Device Portal). Uninstall it in Device Portal."},
+    {"diag_launch_refused", "Xbox could not launch this app from inside Vault — try opening it once from Dev Home"},
+    {"diag_launch_failed_prefix", "Launch failed: "},
+    {"diag_uninstall_failed_prefix", "Uninstall failed: "},
+
+    {"relay_connected_badge", "Relay"},
+    {"relay_offline_badge", "Companion offline"},
+    {"relay_toast_connected", "Companion Relay connected: "},
+    {"relay_toast_disconnected", "Companion Relay disconnected"},
+    {"relay_required_title", "Companion Relay Required"},
+    {"relay_required_msg", "Open XB Homebrew Vault (v3.0+) on your PC or Android phone on the same Wi-Fi/LAN and connect to your Xbox to unlock Install, Update, and Uninstall."},
+    {"relay_guide_title", "Companion Relay Setup Guide"},
+    {"relay_scan_btn", "Scan for Companion"},
+    {"relay_scan_desc", "Searches your local Wi-Fi/LAN for XB Homebrew Vault Desktop or Android (v3.0+) running in Relay Mode."},
+    {"relay_guide_btn", "Pairing guide & download (QR)"},
+    {"relay_guide_desc", "Opens a QR code with the step-by-step Companion Relay guide and PC/Android download link."},
+    {"relay_status_row", "Companion Relay"},
+    {"relay_status_desc", "Xbox Dev Mode requires XB Homebrew Vault Desktop or Android on the same network to register installed apps in Dev Home."},
+    {"relay_banner_hint", "Open XB Homebrew Vault (PC / Android) on the same Wi-Fi to unlock Install, Update & Uninstall"},
+    {"hint_relay_guide", "Pairing guide"},
+    {"opt_scanning", "Scanning..."},
+    {"opt_connected", "Connected"},
+    {"opt_offline", "Offline"},
+    {"opt_guide_qr", "QR Guide"},
+    {"reinstall_clean", "Uninstall & reinstall"},
+    {"confirm_reinstall_clean", "Press A again to confirm (removes existing version first)"},
+    {"job_removing_existing", "Removing existing version..."},
+    {"diag_conflict_reinstall_hint", "Already installed with a different package or publisher — press A to uninstall and reinstall cleanly."},
+    {"diag_downgrade_reinstall_hint", "A newer version is already installed — press A to uninstall it and install this version."},
+    {"pc_only_message", "This is a PC app and cannot be installed on Xbox."},
+    {"pc_only_badge", "PC ONLY"},
+    {"open_project", "Project link"},
 };
 
 static_assert(std::size(kTable) == static_cast<size_t>(S::Count), "kTable out of sync with enum S");
@@ -381,6 +450,34 @@ const std::vector<LanguageInfo>& AvailableLanguages() {
 const char* T(S key) {
     if (!g_initialized) EnsureDefaultLocale();
     return g_locales[g_activeIndex].strings[static_cast<size_t>(key)].c_str();
+}
+
+std::string LocalizeDeploymentHr(int32_t hr, const std::string& rawFallback) {
+    S key = S::Count;
+    switch (core::DiagForHr(hr)) {
+        case core::DiagId::DiskFull: key = S::DiagDiskFull; break;
+        case core::DiagId::OpenFailed: key = S::DiagOpenFailed; break;
+        case core::DiagId::NotRegistered: key = S::DiagNotRegistered; break;
+        case core::DiagId::MissingDep: key = S::DiagMissingDep; break;
+        case core::DiagId::RegFailed: key = S::DiagRegFailed; break;
+        case core::DiagId::InstallFailed: key = S::DiagInstallFailed; break;
+        case core::DiagId::RemoveFailed: key = S::DiagRemoveFailed; break;
+        case core::DiagId::AlreadyExists: key = S::DiagAlreadyExists; break;
+        case core::DiagId::PrereqFailed: key = S::DiagPrereqFailed; break;
+        case core::DiagId::InUse: key = S::DiagInUse; break;
+        case core::DiagId::Downgrade: key = S::DiagDowngrade; break;
+        case core::DiagId::ServiceUnavailable: key = S::DiagServiceUnavailable; break;
+        case core::DiagId::UntrustedSig: key = S::DiagUntrustedSig; break;
+        case core::DiagId::AccessDenied: key = S::DiagAccessDenied; break;
+        case core::DiagId::SignInRequired: key = S::DiagSignInRequired; break;
+        case core::DiagId::SplitReg: key = S::DiagSplitReg; break;
+        case core::DiagId::None: break;
+    }
+    char hex[16];
+    snprintf(hex, sizeof(hex), "0x%08X", static_cast<unsigned>(hr));
+    if (key != S::Count) return std::string(T(key)) + " [" + hex + "]";
+    if (!rawFallback.empty()) return rawFallback + " [" + hex + "]";
+    return std::string(T(S::DiagInstallFailed)) + " [" + hex + "]";
 }
 
 std::string ToUpperUtf8(std::string_view utf8) {

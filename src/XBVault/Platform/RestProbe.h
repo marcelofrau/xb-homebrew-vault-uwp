@@ -105,6 +105,10 @@ private:
     HttpReply HandleRefresh(const std::string& query, const std::string& body);
     HttpReply HandleSelfUpdate(const std::string& query, const std::string& body);
     HttpReply HandleCapabilitiesProbe();
+    HttpReply HandleDeployMatrixProbe(const std::string& query, const std::string& body);
+    HttpReply HandleRelayStatus();
+    HttpReply HandleRelayRegister(const std::string& body);
+    HttpReply HandleRelayUnregister(const std::string& body);
 
     Config m_cfg;
     std::atomic<bool> m_stop{false};

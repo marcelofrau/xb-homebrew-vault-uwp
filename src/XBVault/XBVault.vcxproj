@@ -74,7 +74,7 @@
       <PreprocessorDefinitions>_WINDOWS;UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;IMGUI_DISABLE_OBSOLETE_FUNCTIONS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Configuration)' == 'Debug'">_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Configuration)' == 'Release'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(RepoRoot)third_party;$(RepoRoot)third_party\imgui;$(IntDir)generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(RepoRoot)third_party;$(RepoRoot)third_party\imgui;$(RepoRoot)third_party\spdlog\include;$(IntDir)generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <!-- C++/WinRT, not C++/CX: the Windows Store app type defaults to /ZW. -->
       <CompileAsWinRT>false</CompileAsWinRT>
@@ -104,6 +104,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="Ui\Keyboard.h" />
     <ClInclude Include="Platform\LocalFiles.h" />
+    <ClInclude Include="Core\PackageDiagnostics.h" />
     <ClInclude Include="Core\PackageIdentity.h" />
     <ClInclude Include="Core\AssetClassifier.h" />
     <ClInclude Include="Core\Catalog.h" />
@@ -111,6 +112,7 @@
     <ClInclude Include="Core\Overrides.h" />
     <ClInclude Include="Core\Playlist.h" />
     <ClInclude Include="Core\QrCode.h" />
+    <ClInclude Include="Core\RelayProtocol.h" />
     <ClInclude Include="Core\SelfUpdateCheck.h" />
     <ClInclude Include="Core\Settings.h" />
     <ClInclude Include="Core\Version.h" />
@@ -122,6 +124,7 @@
     <ClInclude Include="Platform\Log.h" />
     <ClInclude Include="Platform\PackageService.h" />
     <ClInclude Include="Platform\Paths.h" />
+    <ClInclude Include="Platform\RelayClient.h" />
     <ClInclude Include="Platform\RestProbe.h" />
     <ClInclude Include="Platform\Zip.h" />
     <ClInclude Include="Services\Resolver.h" />
@@ -140,6 +143,7 @@
     <ClCompile Include="App\App.cpp" />
     <ClCompile Include="Ui\Keyboard.cpp" />
     <ClCompile Include="Platform\LocalFiles.cpp" />
+    <ClCompile Include="Core\PackageDiagnostics.cpp" />
     <ClCompile Include="Core\PackageIdentity.cpp" />
     <ClCompile Include="Core\AssetClassifier.cpp" />
     <ClCompile Include="Core\Catalog.cpp" />
@@ -147,6 +151,7 @@
     <ClCompile Include="Core\Overrides.cpp" />
     <ClCompile Include="Core\Playlist.cpp" />
     <ClCompile Include="Core\QrCode.cpp" />
+    <ClCompile Include="Core\RelayProtocol.cpp" />
     <ClCompile Include="Core\SelfUpdateCheck.cpp" />
     <ClCompile Include="Core\Settings.cpp" />
     <ClCompile Include="Core\Version.cpp" />
@@ -158,6 +163,7 @@
     <ClCompile Include="Platform\Log.cpp" />
     <ClCompile Include="Platform\PackageService.cpp" />
     <ClCompile Include="Platform\Paths.cpp" />
+    <ClCompile Include="Platform\RelayClient.cpp" />
     <ClCompile Include="Platform\RestProbe.cpp" />
     <ClCompile Include="Platform\Zip.cpp" />
     <ClCompile Include="Services\Resolver.cpp" />

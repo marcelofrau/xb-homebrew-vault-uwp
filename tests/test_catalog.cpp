@@ -4,6 +4,18 @@
 
 using namespace xbv::core;
 
+TEST_CASE("Catalog", "identifies only explicit PC compatibility values") {
+    CatalogItem item;
+    for (const char* value : {"Desktop", " Windows OS ", "DESKTOP"}) {
+        item.compatibility = value;
+        CHECK_TRUE(item.IsPcOnly());
+    }
+    for (const char* value : {"", "Xbox Series S|X", "Xbox One & Series S|X", "Windows and Xbox", "UWP"}) {
+        item.compatibility = value;
+        CHECK_FALSE(item.IsPcOnly());
+    }
+}
+
 TEST_CASE("Catalog", "extracts GitHub owner/repo from URLs and rejects invalid ones") {
     CHECK_EQ(GitHubRepoFromUrl("https://github.com/marcelofrau/xb-homebrew-vault-uwp/releases/latest"),
              std::string("marcelofrau/xb-homebrew-vault-uwp"));
@@ -120,4 +132,14 @@ TEST_CASE("Catalog", "rejects malformed JSON and missing items array") {
     err.clear();
     CHECK_FALSE(ParseCatalog(R"({"schemaVersion": 1})", cat, err));
     CHECK_STR_CONTAINS(err, "items");
+}
+
+TEST_CASE("Catalog", "defaults malformed schema versions without throwing") {
+    for (const char* json : {R"({"schemaVersion": "1", "items": []})",
+                             R"({"schemaVersion": null, "items": []})"}) {
+        Catalog cat;
+        std::string err;
+        CHECK_TRUE(ParseCatalog(json, cat, err));
+        CHECK_EQ(cat.schemaVersion, 0);
+    }
 }

@@ -22,6 +22,7 @@
         <Function>^std::.*</Function>
         <Function>^nlohmann::.*</Function>
         <Function>^winrt::.*</Function>
+        <Function>^spdlog::.*</Function>
         <Function>^Im.*</Function>
       </Exclude>
     </Functions>

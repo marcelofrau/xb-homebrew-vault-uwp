@@ -1,14 +1,24 @@
 #include "pch.h"
 #include "Services/Store.h"
 #include "Core/AssetClassifier.h"
+#include "Core/PackageDiagnostics.h"
 #include "Core/SelfUpdateCheck.h"
 #include "Platform/Http.h"
 #include "Platform/LocalFiles.h"
 #include "Platform/Log.h"
 #include "Platform/PackageService.h"
 #include "Platform/Paths.h"
+#include "Platform/RelayClient.h"
 #include "Platform/Zip.h"
 #include "Services/Resolver.h"
+#include "Ui/Strings.h"
+
+#if __has_include("xbv_version.g.h")
+#include "xbv_version.g.h"
+#endif
+#ifndef XBV_VERSION_STRING
+#define XBV_VERSION_STRING "0.0.0.0"
+#endif
 
 #include "nlohmann/json.hpp"
 
@@ -56,7 +66,6 @@ std::wstring CatalogStampPath() { return paths::LocalCache() + L"\\catalog.fetch
 std::wstring StagingRoot() { return paths::TempState() + L"\\staging"; }
 std::wstring OverridesCachePath() { return paths::LocalCache() + L"\\package-overrides.json"; }
 std::wstring OverridesStampPath() { return paths::LocalCache() + L"\\package-overrides.fetched"; }
-std::wstring SettingsPath() { return paths::LocalState() + L"\\settings.json"; }
 constexpr int64_t kOverridesTtlSeconds = 24 * 60 * 60;
 
 std::string FileNameOf(const std::wstring& path) { return paths::ToUtf8(path.substr(path.find_last_of(L"\\/") + 1)); }
@@ -87,7 +96,8 @@ bool StoreSnapshot::IsUninstalling(const std::string& fullName) const {
 std::vector<int> StoreSnapshot::UpdatableItems() const {
     std::vector<int> out;
     for (size_t i = 0; i < catalog.items.size(); ++i)
-        if (StateOf(i) == core::InstallState::UpdateAvailable) out.push_back(static_cast<int>(i));
+        if (!catalog.items[i].IsPcOnly() && StateOf(i) == core::InstallState::UpdateAvailable)
+            out.push_back(static_cast<int>(i));
     return out;
 }
 
@@ -140,16 +150,45 @@ void Store::Worker::Post(std::function<void()> task) {
 
 void Store::Start() {
     // Load persisted preferences immediately so audio/UI boot with the user's saved choices.
+    // Priority: <USB>:\xb-vault\config\settings.json when an external drive is attached,
+    // falling back seamlessly to LocalState\settings.json when no USB drive is present.
     {
+        const bool hasExt = paths::HasExternalStorage();
+        const std::wstring activePath = paths::ActiveConfigPath();
+        const std::wstring localPath = paths::LocalConfigPath();
         std::string raw;
-        if (ReadFile(SettingsPath(), raw)) {
+        if (hasExt && paths::ReadFileBytes(activePath, raw)) {
             core::AppSettings loaded = core::AppSettings::FromJson(raw);
             Publish([&](StoreSnapshot& s) { s.settings = loaded; });
-            XBV_LOG_INFO("settings: loaded from LocalState\\settings.json");
+            XBV_LOG_INFO("settings: loaded from USB config (%s, lang=%s, bgm=%d, sfx=%d)",
+                         paths::ToUtf8(activePath).c_str(), loaded.language.c_str(), loaded.bgmEnabled ? 1 : 0,
+                         loaded.sfxEnabled ? 1 : 0);
+        } else if (paths::ReadFileBytes(localPath, raw)) {
+            core::AppSettings loaded = core::AppSettings::FromJson(raw);
+            Publish([&](StoreSnapshot& s) { s.settings = loaded; });
+            XBV_LOG_INFO("settings: loaded from LocalState (%s, lang=%s, bgm=%d, sfx=%d)",
+                         paths::ToUtf8(localPath).c_str(), loaded.language.c_str(), loaded.bgmEnabled ? 1 : 0,
+                         loaded.sfxEnabled ? 1 : 0);
+            if (hasExt) {
+                if (paths::WriteFileBytesAtomic(activePath, loaded.ToJson()))
+                    XBV_LOG_INFO("settings: seeded USB config from LocalState (%s)", paths::ToUtf8(activePath).c_str());
+                else
+                    XBV_LOG_WARN("settings: failed to seed USB config (%s)", paths::ToUtf8(activePath).c_str());
+            }
+        } else {
+            core::AppSettings defaults;
+            XBV_LOG_INFO("settings: no existing config found; using defaults");
+            if (hasExt) {
+                if (paths::WriteFileBytesAtomic(activePath, defaults.ToJson()))
+                    XBV_LOG_INFO("settings: initialized default USB config (%s)", paths::ToUtf8(activePath).c_str());
+            }
         }
     }
     m_control.Start("control");
     m_jobs.Start("jobs");
+    m_relayStop = false;
+    m_relayScanRequested = false;
+    m_relayThread = std::thread([this] { DoRelayWatchLoop(); });
     // Remove leftover TempState\staging files (for example after a self-update terminated
     // the previous process mid-DoInstall via ForceTargetAppShutdown).
     m_jobs.Post([] { paths::RemoveTree(StagingRoot()); });
@@ -166,22 +205,165 @@ void Store::UpdateSettings(const core::AppSettings& next) {
     clamped.Clamp();
     Publish([&](StoreSnapshot& s) { s.settings = clamped; });
     const std::string json = clamped.ToJson();
+    XBV_LOG_INFO("settings: updated (lang=%s, bgm=%d@%d%%, sfx=%d@%d%%, animBg=%d, rot=%ds)", clamped.language.c_str(),
+                 clamped.bgmEnabled ? 1 : 0, clamped.bgmVolume, clamped.sfxEnabled ? 1 : 0, clamped.sfxVolume,
+                 clamped.animatedBg ? 1 : 0, clamped.featuredRotateSec);
     m_control.Post([json] {
-        paths::EnsureDirectory(paths::LocalState());
-        if (!WriteFileAtomic(SettingsPath(), json)) XBV_LOG_WARN("settings: failed to save LocalState\\settings.json");
+        const std::wstring localPath = paths::LocalConfigPath();
+        if (!paths::WriteFileBytesAtomic(localPath, json))
+            XBV_LOG_WARN("settings: failed to save LocalState config (%s)", paths::ToUtf8(localPath).c_str());
+        if (paths::HasExternalStorage()) {
+            const std::wstring usbPath = paths::ActiveConfigPath();
+            if (paths::WriteFileBytesAtomic(usbPath, json))
+                XBV_LOG_DEBUG("settings: saved USB config (%s)", paths::ToUtf8(usbPath).c_str());
+            else
+                XBV_LOG_WARN("settings: failed to save USB config (%s)", paths::ToUtf8(usbPath).c_str());
+        }
     });
 }
 
 void Store::ResetSettings() {
     UpdateSettings(core::AppSettings{});
-    Toast("Settings restored to defaults");
+    Toast(ui::T(ui::S::ToastSettingsReset));
 }
 
 void Store::Notify(const std::string& text) { Toast(text); }
 
 void Store::Stop() {
+    {
+        std::lock_guard lock(m_relayWaitMutex);
+        m_relayStop = true;
+    }
+    m_relayWaitCv.notify_all();
+    if (m_relayThread.joinable()) m_relayThread.join();
     m_jobs.Stop();
     m_control.Stop();
+}
+
+void Store::SetRelay(const core::RelayInfo& info) {
+    core::RelayInfo next = info;
+    next.relayUrl = core::NormalizeRelayUrl(info.relayUrl);
+    next.connected = !next.relayUrl.empty() && !next.token.empty();
+    if (!next.connected) return;
+
+    bool changed = false;
+    {
+        const auto cur = Snapshot();
+        changed = !cur->relay.connected || cur->relay.relayUrl != next.relayUrl || cur->relay.token != next.token;
+    }
+    Publish([&](StoreSnapshot& s) {
+        s.relay = next;
+        s.relayScanning = false;
+    });
+    if (changed) {
+        XBV_LOG_INFO("relay: connected to %s (%s, platform=%s, v=%s, source=%s)", next.relayUrl.c_str(),
+                     next.DisplayLabel().c_str(), next.platform.c_str(), next.version.c_str(), next.source.c_str());
+        Toast(std::string(ui::T(ui::S::RelayToastConnected)) + ": " + next.DisplayLabel());
+        m_relayWaitCv.notify_all();
+        RefreshInstalled();
+    }
+}
+
+void Store::ClearRelay(const std::string& tokenIfMatch) {
+    bool wasConnected = false;
+    std::string prevLabel;
+    {
+        const auto cur = Snapshot();
+        if (!cur->relay.connected) return;
+        if (!tokenIfMatch.empty() && cur->relay.token != tokenIfMatch) return;
+        wasConnected = true;
+        prevLabel = cur->relay.DisplayLabel();
+    }
+    Publish([&](StoreSnapshot& s) {
+        s.relay = core::RelayInfo{};
+        s.relayScanning = false;
+    });
+    if (wasConnected) {
+        XBV_LOG_INFO("relay: disconnected from %s", prevLabel.c_str());
+        Toast(ui::T(ui::S::RelayToastDisconnected));
+        m_relayWaitCv.notify_all();
+    }
+}
+
+void Store::DiscoverRelay() {
+    {
+        std::lock_guard lock(m_relayWaitMutex);
+        m_relayScanRequested = true;
+    }
+    m_relayWaitCv.notify_all();
+}
+
+void Store::DoRelayWatchLoop() {
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    XBV_LOG_INFO("worker 'relay' started");
+    int consecutivePingFails = 0;
+
+    for (;;) {
+        const core::RelayInfo cur = Snapshot()->relay;
+        bool manualScan = false;
+        {
+            std::lock_guard lock(m_relayWaitMutex);
+            if (m_relayStop) break;
+            manualScan = m_relayScanRequested;
+            m_relayScanRequested = false;
+        }
+
+        if (!cur.connected) {
+            consecutivePingFails = 0;
+            Publish([](StoreSnapshot& s) { s.relayScanning = true; });
+            core::RelayInfo offered;
+            const bool found = relay::DiscoverOnce(8765, XBV_VERSION_STRING, offered, 1200);
+            Publish([](StoreSnapshot& s) { s.relayScanning = false; });
+            if (found) {
+                core::RelayInfo verified = offered;
+                std::string pingErr;
+                if (relay::Ping(offered, verified, pingErr)) {
+                    verified.source = "udp";
+                    SetRelay(verified);
+                } else {
+                    XBV_LOG_WARN("relay: UDP offer from %s failed ping: %s", offered.relayUrl.c_str(), pingErr.c_str());
+                }
+            } else if (manualScan) {
+                Toast(ui::T(ui::S::RelayOfflineBadge));
+            }
+            std::unique_lock lock(m_relayWaitMutex);
+            m_relayWaitCv.wait_for(lock, std::chrono::seconds(4),
+                                   [this] { return m_relayStop || m_relayScanRequested || Snapshot()->relay.connected; });
+        } else {
+            {
+                std::unique_lock lock(m_relayWaitMutex);
+                if (!manualScan) {
+                    m_relayWaitCv.wait_for(lock, std::chrono::seconds(15),
+                                           [this] { return m_relayStop || m_relayScanRequested; });
+                }
+                if (m_relayStop) break;
+                m_relayScanRequested = false;
+            }
+            const core::RelayInfo active = Snapshot()->relay;
+            if (!active.connected) continue;
+            core::RelayInfo updated = active;
+            std::string pingErr;
+            if (relay::Ping(active, updated, pingErr)) {
+                consecutivePingFails = 0;
+                if (updated.hostName != active.hostName || updated.version != active.version ||
+                    updated.platform != active.platform) {
+                    Publish([&](StoreSnapshot& s) {
+                        if (s.relay.token == active.token) s.relay = updated;
+                    });
+                }
+            } else {
+                ++consecutivePingFails;
+                XBV_LOG_WARN("relay: ping failed (%d/2): %s", consecutivePingFails, pingErr.c_str());
+                if (consecutivePingFails >= 2) {
+                    consecutivePingFails = 0;
+                    ClearRelay(active.token);
+                }
+            }
+        }
+    }
+
+    XBV_LOG_INFO("worker 'relay' stopped");
+    winrt::uninit_apartment();
 }
 
 void Store::InjectSnapshotForPreview(StoreSnapshot snap) {
@@ -292,7 +474,21 @@ void Store::DoLoadCatalog(bool force) {
 
 void Store::DoListInstalled() {
     std::string err;
-    auto all = pkg::ListInstalled(err);
+    std::vector<core::InstalledPackage> all;
+    const core::RelayInfo rel = Snapshot()->relay;
+    bool viaRelay = false;
+    if (rel.connected) {
+        all = relay::ListInstalled(rel, err);
+        if (err.empty()) {
+            viaRelay = true;
+        } else {
+            XBV_LOG_WARN("installed: relay list failed (%s), falling back to local PackageManager", err.c_str());
+            err.clear();
+            all = pkg::ListInstalled(err);
+        }
+    } else {
+        all = pkg::ListInstalled(err);
+    }
     std::vector<core::InstalledPackage> homebrew;
     for (auto& p : all)
         if (p.IsHomebrew()) homebrew.push_back(std::move(p));
@@ -300,8 +496,8 @@ void Store::DoListInstalled() {
         return _stricmp(a.displayName.c_str(), b.displayName.c_str()) < 0;
     });
     const uint64_t freeBytes = paths::FreeBytes(paths::TempState());
-    XBV_LOG_INFO("installed: %zu packages, %zu homebrew, %llu MB free", all.size(), homebrew.size(),
-                 static_cast<unsigned long long>(freeBytes >> 20));
+    XBV_LOG_INFO("installed (%s): %zu packages, %zu homebrew, %llu MB free", viaRelay ? "relay" : "local", all.size(),
+                 homebrew.size(), static_cast<unsigned long long>(freeBytes >> 20));
     Publish([&](StoreSnapshot& s) {
         s.installed = std::move(homebrew);
         s.stagingFreeBytes = freeBytes;
@@ -317,23 +513,68 @@ void Store::Install(const std::string& itemId) {
     std::string imageUrl;
     for (const auto& it : snap->catalog.items)
         if (it.id == itemId) {
+            if (it.IsPcOnly()) {
+                Toast(ui::T(ui::S::PcOnlyMessage));
+                return;
+            }
             title = it.title;
             imageUrl = it.imageUrl;
             break;
         }
 
     const int id = AddJob(itemId, title, imageUrl);
+    XBV_LOG_INFO("store: queued catalog install job #%d itemId='%s' title='%s'", id, itemId.c_str(), title.c_str());
     m_jobs.Post([this, id, itemId] { DoInstall(id, itemId, {}, {}); });
 }
 
 void Store::InstallFromUrl(const std::string& url) {
-    const int id = AddJob({}, FileNameFromUrl(url));
+    const int id = AddJob({}, FileNameFromUrl(url), {}, false, url, {});
+    XBV_LOG_INFO("store: queued URL install job #%d url='%s'", id, url.c_str());
     m_jobs.Post([this, id, url] { DoInstall(id, {}, url, {}); });
 }
 
 void Store::InstallFromFile(const std::wstring& localPath) {
-    const int id = AddJob({}, FileNameOf(localPath));
+    const int id = AddJob({}, FileNameOf(localPath), {}, false, {}, localPath);
+    XBV_LOG_INFO("store: queued local/USB install job #%d path='%s'", id, paths::ToUtf8(localPath).c_str());
     m_jobs.Post([this, id, localPath] { DoInstall(id, {}, {}, localPath); });
+}
+
+void Store::ReinstallClean(int failedJobId) {
+    const auto snap = Snapshot();
+    if (!snap->relay.connected) {
+        Toast(ui::T(ui::S::RelayRequiredMsg));
+        return;
+    }
+    const Job* src = nullptr;
+    for (const auto& j : snap->jobs)
+        if (j.id == failedJobId) {
+            src = &j;
+            break;
+        }
+    if (!src || src->conflictPackageFullName.empty()) return;
+    if (!src->itemId.empty() && snap->HasActiveJobFor(src->itemId)) return;
+
+    const std::string itemId = src->itemId;
+    const std::string url = src->sourceUrl;
+    const std::wstring localFile = src->sourceLocalFile;
+    const std::string title = src->title;
+    const std::string imageUrl = src->imageUrl;
+    const bool selfUpdate = src->selfUpdate;
+    const std::string replaceFullName = src->conflictPackageFullName;
+
+    // Remove the old failed conflict card so the fresh clean-reinstall job takes its place cleanly.
+    Publish([&](StoreSnapshot& s) {
+        s.jobs.erase(std::remove_if(s.jobs.begin(), s.jobs.end(),
+                                    [&](const Job& j) { return j.id == failedJobId; }),
+                     s.jobs.end());
+    });
+
+    const int id = AddJob(itemId, title, imageUrl, selfUpdate, url, localFile);
+    XBV_LOG_INFO("store: queued clean reinstall job #%d replacing '%s' (itemId='%s')", id, replaceFullName.c_str(),
+                 itemId.c_str());
+    m_jobs.Post([this, id, itemId, url, localFile, replaceFullName] {
+        DoInstall(id, itemId, url, localFile, replaceFullName);
+    });
 }
 
 void Store::UpdateJob(int jobId, const std::function<void(Job&)>& mutate, bool throttle) {
@@ -348,7 +589,8 @@ void Store::UpdateJob(int jobId, const std::function<void(Job&)>& mutate, bool t
     });
 }
 
-int Store::AddJob(const std::string& itemId, const std::string& title, const std::string& imageUrl, bool selfUpdate) {
+int Store::AddJob(const std::string& itemId, const std::string& title, const std::string& imageUrl, bool selfUpdate,
+                  const std::string& sourceUrl, const std::wstring& sourceLocalFile) {
     const int id = m_nextJobId++;
     Job j;
     j.id = id;
@@ -356,6 +598,8 @@ int Store::AddJob(const std::string& itemId, const std::string& title, const std
     j.title = title;
     j.imageUrl = imageUrl;
     j.selfUpdate = selfUpdate;
+    j.sourceUrl = sourceUrl;
+    j.sourceLocalFile = sourceLocalFile;
     Publish([&](StoreSnapshot& s) { s.jobs.push_back(j); });
     return id;
 }
@@ -374,7 +618,7 @@ void Store::Cancel(int jobId) {
     UpdateJob(jobId, [](Job& j) {
         if (j.stage == JobStage::Queued) {
             j.stage = JobStage::Cancelled;
-            j.message = "Cancelled";
+            j.message = ui::T(ui::S::StageCancelled);
         }
     });
 }
@@ -391,7 +635,8 @@ void Store::UpdateAll() {
     for (int i : snap->UpdatableItems()) Install(snap->catalog.items[static_cast<size_t>(i)].id);
 }
 
-void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstring localFile) {
+void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstring localFile,
+                      std::string replaceFullName) {
     if (IsCancelled(jobId)) return;  // cancelled while queued
     const std::wstring staging = StagingRoot() + L"\\" + std::to_wstring(jobId);
     auto finish = [&](JobStage stage, const std::string& why) {
@@ -410,9 +655,15 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
     auto fail = [&](const std::string& why) { finish(JobStage::Failed, why); };
     auto cancelled = [&] {
         if (!IsCancelled(jobId)) return false;
-        finish(JobStage::Cancelled, "Cancelled");
+        finish(JobStage::Cancelled, ui::T(ui::S::StageCancelled));
         return true;
     };
+
+    if (!itemId.empty()) {
+        const auto snap = Snapshot();
+        for (const auto& item : snap->catalog.items)
+            if (item.id == itemId && item.IsPcOnly()) return fail(ui::T(ui::S::PcOnlyMessage));
+    }
 
     // Overall pipeline weights so overallProgress increases smoothly across stages:
     //   Network + zip:   Resolve 0..5%, Download 5..55%, Extract 55..72%, Install 72..100%
@@ -444,9 +695,12 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
         return stageP;
     };
 
-    // 0) Space guard before touching the disk (0x80070070 aborts mid-install otherwise).
+    // 0) Companion Relay check + space guard before touching the disk.
+    //    Xbox Dev Mode requires Device Portal (via Companion Relay) so newly installed
+    //    packages register for DefaultAccount (Dev Home + launchable).
+    if (!Snapshot()->relay.connected) return fail(ui::T(ui::S::RelayRequiredMsg));
     const uint64_t freeBytes = paths::FreeBytes(paths::TempState());
-    if (freeBytes && freeBytes < kMinFreeBytes) return fail(pkg::HintFor(static_cast<int32_t>(0x80070070)));
+    if (freeBytes && freeBytes < kMinFreeBytes) return fail(ui::T(ui::S::DiagDiskFull));
 
     // Capture catalog fallback URLs (releaseNotesUrl / sourceCodeUrl) in case a
     // catalog download link points to a setup/helper zip without a .msix/.appx.
@@ -471,7 +725,7 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
             j.stage = JobStage::Resolving;
             j.progress = 0.25;
             j.overallProgress = overallFor(JobStage::Resolving, 0.25);
-            j.message = "Checking release assets...";
+            j.message = ui::T(ui::S::JobCheckingAssets);
         });
         Resolved res;
         if (!itemId.empty()) {
@@ -485,6 +739,14 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
             res = ResolveUrl(url);
         }
         if (!res.ok) return fail(res.error);
+        XBV_LOG_INFO("job %d: resolved main='%s' url='%s' (+%zu deps)", jobId, res.main.name.c_str(),
+                     res.main.url.c_str(), res.dependencies.size());
+        if (itemId.empty() && !res.main.name.empty()) {
+            UpdateJob(jobId, [&](Job& j) {
+                if (j.title.empty() || j.title == "latest" || j.title == "releases" || j.title == "download")
+                    j.title = res.main.name;
+            });
+        }
         toFetch.push_back(res.main);
         for (auto& d : res.dependencies) toFetch.push_back(std::move(d));
     }
@@ -665,74 +927,126 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
         if (d.url != main->url) deps.push_back(paths::ToWide(d.url));
     std::wstring mainPath = paths::ToWide(main->url);
 
-    // 5) Self-update guard: on Xbox Dev Mode, Device Portal installs packages for both
-    //    XBOX\DefaultAccount and XBOX\UserMgr2, whereas in-app PackageManager can only
-    //    update UserMgr2 (all-user APIs return E_ACCESSDENIED). Self-updating via
-    //    PackageManager leaves DefaultAccount on the old version and bricks the Dev Home
-    //    tile with 0x80073D06 / 0x8D160120 (measured live on Series X). Refuse safely
-    //    here instead of corrupting the installed package; the UI opens the release QR.
+    // 5) Pre-flight conflict analysis: blocks in-place self-update (Xbox Dev Mode
+    //    DefaultAccount split-registration brick), flags downgrades upfront, and gives
+    //    clear Device Portal guidance when updating/replacing an app installed there.
     const auto identity = pkg::ReadIdentity(mainPath);
     const core::PackageIdentity self = pkg::CurrentIdentity();
-    const bool isSelf = identity && !self.name.empty() && identity->name == self.name;
-    if (isSelf) {
-        XBV_LOG_WARN("job %d: blocked in-place self-update (%s -> %s) to avoid Xbox DefaultAccount split registration",
-                     jobId, self.version.ToString().c_str(), identity->version.ToString().c_str());
-        return fail("Update XB Homebrew Vault via Xbox Device Portal (scan the release QR in Settings or About)");
+    const auto snapNow = Snapshot();
+    const core::InstallConflict conflict =
+        identity ? core::AnalyzeInstallConflict(*identity, self, snapNow->installed) : core::InstallConflict{};
+    if (identity) {
+        XBV_LOG_INFO("job %d: package identity name='%s' pub='%s' version=%s display='%s' conflict=%d", jobId,
+                     identity->name.c_str(), identity->publisher.c_str(), identity->version.ToString().c_str(),
+                     identity->displayName.c_str(), static_cast<int>(conflict.kind));
+    }
+    const bool isSelf = conflict.kind == core::ConflictKind::SelfUpdateBlocked;
+    std::string conflictFullName = conflict.existingFullName;
+    if (conflictFullName.empty() && !itemId.empty()) {
+        for (size_t i = 0; i < snapNow->catalog.items.size(); ++i) {
+            if (snapNow->catalog.items[i].id == itemId) {
+                if (const auto* inst = snapNow->InstalledFor(i)) conflictFullName = inst->fullName;
+                break;
+            }
+        }
     }
 
-    // 6) Install.
-    // On Xbox Dev Mode, DeferRegistrationWhenPackagesAreInUse=true stages the new
-    // package only under NT AUTHORITY\SYSTEM and neither RequestRestartAsync nor
-    // relaunching from Dev Home completes user registration (verified on Series X:
-    // 0.9.0.17 stayed registered for UserMgr2 while 0.9.1.18 remained SYSTEM-only).
-    // Using ForceShutdown (ForceTargetAppShutdown=true, Defer=false) lets the
-    // out-of-process AppXDeploymentServer terminate this process, register the new
-    // version immediately for the active user, and clean up the old version.
+    if (replaceFullName.empty() && conflict.kind == core::ConflictKind::Downgrade) {
+        XBV_LOG_WARN("job %d: blocked downgrade (%s < installed %s); offering clean reinstall", jobId,
+                     identity->version.ToString().c_str(), conflict.existingVersion.ToString().c_str());
+        if (!conflictFullName.empty()) {
+            UpdateJob(jobId, [&](Job& j) { j.conflictPackageFullName = conflictFullName; });
+            return fail(ui::T(ui::S::DiagDowngradeReinstallHint));
+        }
+        return fail(ui::T(ui::S::DiagDowngrade));
+    }
+    if (conflict.kind == core::ConflictKind::SameVersion || conflict.kind == core::ConflictKind::DifferentPublisher) {
+        XBV_LOG_WARN("job %d: install conflict note: %s (existing=%s)", jobId, conflict.userMessage.c_str(),
+                     conflict.existingFullName.c_str());
+    }
+
+    // 6) Install via Companion Relay (forwards to Xbox Device Portal so the package registers
+    //    for both XBOX\DefaultAccount and XBOX\UserMgr2, appears in Dev Home, and launches cleanly).
+    const core::RelayInfo activeRelay = Snapshot()->relay;
+    if (!activeRelay.connected) {
+        paths::RemoveTree(staging);
+        return fail(ui::T(ui::S::RelayRequiredMsg));
+    }
+
+    // If the user explicitly confirmed Uninstall & Reinstall, remove the conflicting package
+    // ONLY AFTER the replacement package has already been downloaded & verified locally.
+    if (!replaceFullName.empty()) {
+        UpdateJob(jobId, [&](Job& j) {
+            j.stage = JobStage::Installing;
+            j.progress = 0.04;
+            j.bytesDone = 0;
+            j.bytesTotal = 0;
+            j.speedBytesPerSec = 0;
+            j.overallProgress = overallFor(JobStage::Installing, 0.04);
+            j.message = ui::T(ui::S::JobRemovingExisting);
+        });
+        XBV_LOG_INFO("job %d: clean reinstall — removing existing '%s' via Relay", jobId, replaceFullName.c_str());
+        const pkg::Result un = relay::UninstallPackage(activeRelay, replaceFullName);
+        if (!un.ok) {
+            XBV_LOG_WARN("job %d: pre-install uninstall returned error (%s); proceeding cautiously if already gone",
+                         jobId, un.error.c_str());
+            if (un.error.find("not found") == std::string::npos && un.error.find("encontrado") == std::string::npos &&
+                un.error.find("2147009295") == std::string::npos && un.error.find("0x80073CF1") == std::string::npos) {
+                paths::RemoveTree(staging);
+                return fail(std::string(ui::T(ui::S::DiagUninstallFailedPrefix)) + un.error);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1200));
+        if (cancelled()) return;
+    }
+
     UpdateJob(jobId, [&](Job& j) {
         j.stage = JobStage::Installing;
-        j.progress = 0.0;
+        j.progress = replaceFullName.empty() ? 0.0 : 0.10;
         j.bytesDone = 0;
         j.bytesTotal = 0;
         j.speedBytesPerSec = 0;
-        j.overallProgress = overallFor(JobStage::Installing, 0.0);
-        j.message = isSelf ? "Applying update (app will close/restart)..."
+        j.overallProgress = overallFor(JobStage::Installing, j.progress);
+        j.message = isSelf ? "Applying update via Companion Relay..."
                            : (identity && !identity->displayName.empty()
                                   ? identity->displayName + "  v" + identity->version.ToString()
                                   : main->name);
     });
-    auto install = [&](const std::wstring& path) {
-        return pkg::Install(
-            path, deps,
-            [&](double p) {
-                UpdateJob(
-                    jobId,
-                    [&](Job& j) {
-                        j.progress = p;
-                        j.overallProgress = overallFor(JobStage::Installing, p);
-                    },
-                    /*throttle=*/true);
-            },
-            pkg::InstallMode::ForceShutdown);
-    };
-    pkg::Result r = install(mainPath);
-
-    // A file installed in place from USB may be unreadable for the deployment service:
-    // copy it into staging and retry once. (UNVERIFIED on Xbox which case applies.)
-    const bool inStaging = mainPath.rfind(StagingRoot(), 0) == 0;
-    if (!r.ok && !inStaging &&
-        (static_cast<uint32_t>(r.hr) == 0x80070005 || static_cast<uint32_t>(r.hr) == 0x80073CF0)) {
-        paths::EnsureDirectory(staging);
-        const std::wstring copy = staging + L"\\" + paths::ToWide(main->name);
-        UpdateJob(jobId, [](Job& j) { j.message = "Copying to staging..."; });
-        if (files::CopyPackageFile(mainPath, copy)) r = install(copy);
-    }
+    pkg::Result r = relay::InstallPackage(
+        activeRelay, mainPath, deps,
+        [&](double p) {
+            const double mapped = replaceFullName.empty() ? p : (0.10 + 0.90 * p);
+            UpdateJob(
+                jobId,
+                [&](Job& j) {
+                    j.progress = mapped;
+                    j.overallProgress = overallFor(JobStage::Installing, mapped);
+                },
+                /*throttle=*/true);
+        },
+        [&] { return IsCancelled(jobId); });
+    if (cancelled()) return;
     paths::RemoveTree(staging);  // always free TempState, success or not
     if (!r.ok) {
+        const bool isConflict =
+            core::IsPortalConflictHr(r.hr) || conflict.kind == core::ConflictKind::SameVersion ||
+            conflict.kind == core::ConflictKind::DifferentPublisher ||
+            r.error.find("0x80073CFB") != std::string::npos || r.error.find("0x80073CFA") != std::string::npos ||
+            r.error.find("0x80073D06") != std::string::npos;
+        std::string friendly = r.hr != 0 ? ui::LocalizeDeploymentHr(r.hr, r.error) : r.error;
+        if (isConflict && !isSelf && !conflictFullName.empty() && replaceFullName.empty()) {
+            char hex[16] = {};
+            if (r.hr != 0) snprintf(hex, sizeof(hex), " [0x%08X]", static_cast<unsigned>(r.hr));
+            friendly = std::string(ui::T(ui::S::DiagConflictReinstallHint)) + hex;
+            UpdateJob(jobId, [&](Job& j) { j.conflictPackageFullName = conflictFullName; });
+        }
+        XBV_LOG_ERROR("job %d: relay install failed hr=0x%08X friendly='%s' raw='%s'", jobId,
+                      static_cast<unsigned>(r.hr), friendly.c_str(), r.error.c_str());
         if (isSelf) Publish([&](StoreSnapshot& s) {
             s.self.state = SelfUpdate::State::Failed;
-            s.self.message = r.error;
+            s.self.message = friendly;
         });
-        return fail(r.error.empty() ? log::Format("install failed 0x%08X", static_cast<unsigned>(r.hr)) : r.error);
+        return fail(friendly);
     }
 
     if (isSelf) {
@@ -740,13 +1054,13 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
             s.self.state = SelfUpdate::State::ReadyToRestart;
             s.self.latest = identity->version.ToString();
         });
-        finish(JobStage::Done, r.deferred ? "Update ready: restart to finish" : "Updated");
-        Toast("Update ready. Restart XB Homebrew Vault to finish.");
+        finish(JobStage::Done, ui::T(ui::S::SelfReady));
+        Toast(ui::T(ui::S::SelfReady));
         return;
     }
-    finish(JobStage::Done, "Installed");
+    finish(JobStage::Done, ui::T(ui::S::ToastInstalled));
     DoListInstalled();
-    Toast("Installed");
+    Toast(ui::T(ui::S::ToastInstalled));
 }
 
 // ---------------------------------------------------------------- overrides / self-update / USB
@@ -848,20 +1162,63 @@ void Store::ScanLocalPackages() {
 
 void Store::Uninstall(const std::string& fullName) {
     if (fullName.empty()) return;
-    if (Snapshot()->IsUninstalling(fullName)) return;
+    const auto snap = Snapshot();
+    if (snap->IsUninstalling(fullName)) return;
+    if (!snap->relay.connected) {
+        Toast(ui::T(ui::S::RelayRequiredMsg));
+        return;
+    }
+    const core::RelayInfo rel = snap->relay;
+    XBV_LOG_INFO("store: relay uninstall requested for '%s'", fullName.c_str());
     Publish([&](StoreSnapshot& s) { s.uninstallingPackages.insert(fullName); });
-    m_control.Post([this, fullName] {
-        const pkg::Result r = pkg::Uninstall(fullName);
+    m_control.Post([this, fullName, rel] {
+        const pkg::Result r = relay::UninstallPackage(rel, fullName);
+        XBV_LOG_INFO("store: relay uninstall '%s' finished ok=%d hr=0x%08X %s", fullName.c_str(), r.ok ? 1 : 0,
+                     static_cast<unsigned>(r.hr), r.error.c_str());
         DoListInstalled();
         Publish([&](StoreSnapshot& s) { s.uninstallingPackages.erase(fullName); });
-        Toast(r.ok ? "Uninstalled" : "Uninstall failed: " + r.error);
+        if (r.ok) {
+            Toast(ui::T(ui::S::ToastUninstalled));
+        } else if (r.hr != 0) {
+            Toast(ui::LocalizeDeploymentHr(r.hr, r.error));
+        } else {
+            Toast(std::string(ui::T(ui::S::DiagUninstallFailedPrefix)) + r.error);
+        }
     });
 }
 
 void Store::Launch(const std::string& familyName) {
+    XBV_LOG_INFO("store: launch requested for '%s'", familyName.c_str());
     m_control.Post([this, familyName] {
-        const pkg::Result r = pkg::Launch(familyName);
-        if (!r.ok) Toast("Launch failed: " + r.error);
+        pkg::Result r = pkg::Launch(familyName);
+        if (!r.ok) {
+            const auto snap = Snapshot();
+            if (snap->relay.connected) {
+                std::string fullName;
+                for (const auto& p : snap->installed)
+                    if (_stricmp(p.familyName.c_str(), familyName.c_str()) == 0) {
+                        fullName = p.fullName;
+                        break;
+                    }
+                XBV_LOG_INFO("store: native launch failed (%s); retrying via Companion Relay", r.error.c_str());
+                const pkg::Result rr = relay::LaunchApp(snap->relay, familyName + "!App", fullName);
+                if (rr.ok) {
+                    XBV_LOG_INFO("store: relay launch '%s' succeeded", familyName.c_str());
+                    return;
+                }
+                XBV_LOG_WARN("store: relay launch '%s' also failed: %s", familyName.c_str(), rr.error.c_str());
+            }
+        }
+        XBV_LOG_INFO("store: launch '%s' finished ok=%d hr=0x%08X %s", familyName.c_str(), r.ok ? 1 : 0,
+                     static_cast<unsigned>(r.hr), r.error.c_str());
+        if (!r.ok) {
+            if (r.hr == 0 && r.error.find("Dev Home") != std::string::npos)
+                Toast(ui::T(ui::S::DiagLaunchRefused));
+            else if (r.hr != 0)
+                Toast(ui::LocalizeDeploymentHr(r.hr, r.error));
+            else
+                Toast(std::string(ui::T(ui::S::DiagLaunchFailedPrefix)) + r.error);
+        }
     });
 }
 
@@ -870,7 +1227,7 @@ void Store::ClearStagingCache() {
     m_jobs.Post([this] {
         paths::RemoveTree(StagingRoot());
         Publish([](StoreSnapshot& s) { s.stagingFreeBytes = paths::FreeBytes(paths::TempState()); });
-        Toast("Staging cache cleared");
+        Toast(ui::T(ui::S::ToastStagingCleared));
     });
 }
 

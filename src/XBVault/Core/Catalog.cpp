@@ -51,6 +51,16 @@ std::string CatalogItem::GitHubRepo() const {
     return repo;
 }
 
+bool CatalogItem::IsPcOnly() const {
+    std::string value = compatibility;
+    for (char& ch : value) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return false;
+    const auto last = value.find_last_not_of(" \t\r\n");
+    value = value.substr(first, last - first + 1);
+    return value == "desktop" || value == "windows os";
+}
+
 std::string CatalogItem::AuthorSummary() const {
     // Prefer Xbox porters & developers first, deduplicated case-insensitively.
     static constexpr const char* kRoleOrder[] = {"porters", "developers", "maintainers", "mod_authors", "prebuilt_by"};
@@ -99,7 +109,17 @@ bool ParseCatalog(std::string_view text, Catalog& out, std::string& error) {
     }
 
     Catalog cat;
-    cat.schemaVersion = root.value("schemaVersion", 0);
+    if (auto v = root.find("schemaVersion"); v != root.end()) {
+        if (v->is_number_unsigned()) {
+            const auto number = v->get<uint64_t>();
+            if (number <= static_cast<uint64_t>(std::numeric_limits<int>::max()))
+                cat.schemaVersion = static_cast<int>(number);
+        } else if (v->is_number_integer()) {
+            const auto number = v->get<int64_t>();
+            if (number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max())
+                cat.schemaVersion = static_cast<int>(number);
+        }
+    }
     cat.generatedAt = Str(root, "generatedAt");
     cat.site = Str(root, "site");
     // Like the desktop app (CatalogApiService.cs:148-150) a schema mismatch is a

@@ -50,29 +50,38 @@ void Walk(const std::wstring& dir, int depthLeft, size_t maxResults, std::vector
 }  // namespace
 
 std::vector<LocalFile> FindPackageFiles(int maxDepth, size_t maxResults) {
-    std::vector<std::thread> threads;
-    std::vector<std::vector<LocalFile>> perDrive(23);  // D..Z
-    for (int i = 0; i < 23; ++i) {
-        threads.emplace_back([i, maxDepth, maxResults, &perDrive] {
-            const std::wstring root = std::wstring(1, static_cast<wchar_t>(L'D' + i)) + L":";
-            // D: holds the dev partition; only DevelopmentFiles is ours to read there.
-            const std::wstring start = i == 0 ? root + L"\\DevelopmentFiles" : root;
-            Walk(start, maxDepth, maxResults, perDrive[static_cast<size_t>(i)]);
-        });
+    // Re-probe external USB drives in case one was connected after boot, ensuring
+    // <drive>:\xb-vault\{install,logs,config} exists before scanning.
+    const bool hasExt = paths::RefreshExternalStorage();
+    const std::wstring vaultInstall = paths::ExternalInstallDir();
+    if (!hasExt || vaultInstall.empty()) {
+        XBV_LOG_INFO("local package scan: no writable USB drive connected (xb-vault\\install unavailable)");
+        return {};
     }
-    for (auto& t : threads) t.join();
+
+    paths::EnsureDirectory(vaultInstall);
+    XBV_LOG_INFO("local package scan started: scanning '%s' (maxDepth=%d, maxResults=%zu)",
+                 paths::ToUtf8(vaultInstall).c_str(), maxDepth, maxResults);
 
     std::vector<LocalFile> all;
-    for (auto& v : perDrive)
-        for (auto& f : v)
-            if (all.size() < maxResults) all.push_back(std::move(f));
-    std::sort(all.begin(), all.end(), [](const LocalFile& a, const LocalFile& b) { return a.path < b.path; });
-    XBV_LOG_INFO("local package scan: %zu file(s)", all.size());
+    Walk(vaultInstall, maxDepth, maxResults, all);
+    std::sort(all.begin(), all.end(), [](const LocalFile& a, const LocalFile& b) {
+        return _stricmp(a.name.c_str(), b.name.c_str()) < 0;
+    });
+    XBV_LOG_INFO("local package scan finished: %zu file(s) in '%s'", all.size(),
+                 paths::ToUtf8(vaultInstall).c_str());
     return all;
 }
 
 bool CopyPackageFile(const std::wstring& from, const std::wstring& to) {
-    return CopyFileFromAppW(from.c_str(), to.c_str(), FALSE) != 0;
+    const bool ok = CopyFileFromAppW(from.c_str(), to.c_str(), FALSE) != 0;
+    if (!ok) {
+        XBV_LOG_WARN("CopyFileFromAppW failed (err=%lu): %s -> %s", static_cast<unsigned long>(GetLastError()),
+                     paths::ToUtf8(from).c_str(), paths::ToUtf8(to).c_str());
+    } else {
+        XBV_LOG_DEBUG("copied package file: %s -> %s", paths::ToUtf8(from).c_str(), paths::ToUtf8(to).c_str());
+    }
+    return ok;
 }
 
 }  // namespace xbv::files

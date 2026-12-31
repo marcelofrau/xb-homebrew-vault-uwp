@@ -7,6 +7,12 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Management.Deployment.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.System.h>
 #include <winrt/Windows.System.Profile.h>
 
 #include "nlohmann/json.hpp"
@@ -542,9 +548,11 @@ RestProbe::HttpReply RestProbe::Dispatch(const std::string& method, const std::s
         if (path == "/api/textures") return HandleTextures();
         if (path == "/api/logs") return HandleLogs(query);
         if (path == "/api/screenshot") return HandleScreenshot();
+        if (path == "/api/relay") return HandleRelayStatus();
         return {404, "application/json", json({{"error", "unknown endpoint"}, {"path", path}}).dump()};
     }
     if (method == "POST") {
+        XBV_LOG_INFO("probe: POST %s%s%s", path.c_str(), query.empty() ? "" : "?", query.c_str());
         if (path == "/api/input") return HandleInput(query, body);
         if (path == "/api/navigate") return HandleNavigate(query, body);
         if (path == "/api/install" || path == "/api/update") return HandleInstall(query, body);
@@ -573,6 +581,9 @@ RestProbe::HttpReply RestProbe::Dispatch(const std::string& method, const std::s
         }
         if (path == "/api/self-update") return HandleSelfUpdate(query, body);
         if (path == "/api/probe/capabilities") return HandleCapabilitiesProbe();
+        if (path == "/api/probe/deploy-matrix") return HandleDeployMatrixProbe(query, body);
+        if (path == "/api/relay/register") return HandleRelayRegister(body);
+        if (path == "/api/relay/unregister") return HandleRelayUnregister(body);
         return {404, "application/json", json({{"error", "unknown endpoint"}, {"path", path}}).dump()};
     }
     return {405, "application/json", R"({"error":"method not allowed"})"};
@@ -598,6 +609,24 @@ RestProbe::HttpReply RestProbe::HandleHealth() {
         {"fps", m_fps.load(std::memory_order_relaxed)},
         {"gamepadConnected", m_gamepadConnected.load(std::memory_order_relaxed)},
         {"memory", {{"usedMb", memUsed}, {"limitMb", memLimit}}},
+        {"storage",
+         {{"summary", paths::StorageSummary()},
+          {"usingExternal", paths::HasExternalStorage()},
+          {"externalRoot", paths::ToUtf8(paths::ExternalRoot())},
+          {"installDir", paths::ToUtf8(paths::ExternalInstallDir())},
+          {"configPath", paths::ToUtf8(paths::ActiveConfigPath())},
+          {"logsDir", paths::ToUtf8(log::CurrentLogDir())},
+          {"logFile", paths::ToUtf8(log::CurrentLogFile())}}},
+        {"relay", [&] {
+             if (!m_cfg.store) return json({{"connected", false}});
+             const auto r = m_cfg.store->Snapshot()->relay;
+             return json({{"connected", r.connected},
+                          {"relayUrl", r.relayUrl},
+                          {"hostName", r.hostName},
+                          {"platform", r.platform},
+                          {"version", r.version},
+                          {"source", r.source}});
+         }()},
         {"gfx",
          {
              {"adapter", m_cfg.gfx ? m_cfg.gfx->AdapterName() : ""},
@@ -1074,6 +1103,309 @@ RestProbe::HttpReply RestProbe::HandleCapabilitiesProbe() {
          }},
     };
     return {200, "application/json", out.dump(2)};
+}
+
+RestProbe::HttpReply RestProbe::HandleDeployMatrixProbe(const std::string& query, const std::string& body) {
+    using namespace winrt;
+    using namespace winrt::Windows::ApplicationModel;
+    using namespace winrt::Windows::Foundation;
+    using namespace winrt::Windows::Foundation::Collections;
+    using namespace winrt::Windows::Management::Deployment;
+    using namespace winrt::Windows::System;
+
+    const json bj = ParseBodyJson(body);
+    const std::string targetFamily =
+        Param(query, bj, "family").empty() ? std::string("Gen1RecompUWP_hbddzpzx5cgwg") : Param(query, bj, "family");
+    const std::string defaultSid = Param(query, bj, "defaultSid");
+    const std::string testUriStr = Param(query, bj, "uri");
+    const std::string action = ToLower(Param(query, bj, "action"));
+
+    auto hexHr = [](int32_t hr) {
+        char b[16];
+        snprintf(b, sizeof(b), "0x%08X", static_cast<unsigned>(hr));
+        return std::string(b);
+    };
+    auto catchJson = [&](const hresult_error& e) -> json {
+        return {{"ok", false}, {"hr", hexHr(static_cast<int32_t>(e.code()))}, {"error", paths::ToUtf8(e.message())}};
+    };
+    auto deployJson = [&](const DeploymentResult& res) -> json {
+        const int32_t ext = static_cast<int32_t>(res.ExtendedErrorCode());
+        return {{"ok", ext >= 0},
+                {"extHr", hexHr(ext)},
+                {"errorText", paths::ToUtf8(res.ErrorText())},
+                {"isRegistered", [&] {
+                     try {
+                         return res.IsRegistered();
+                     } catch (...) {
+                         return false;
+                     }
+                 }()}};
+    };
+
+    PackageManager pm;
+    json out = json::object();
+    out["targetFamily"] = targetFamily;
+
+    // 1) Package volumes
+    try {
+        json vols = json::array();
+        std::string defaultVolName;
+        try {
+            if (auto dv = pm.GetDefaultPackageVolume()) defaultVolName = paths::ToUtf8(dv.Name());
+        } catch (const hresult_error& e) {
+            out["defaultVolumeError"] = catchJson(e);
+        }
+        out["defaultVolume"] = defaultVolName;
+        for (const PackageVolume& v : pm.FindPackageVolumes()) {
+            vols.push_back({
+                {"name", paths::ToUtf8(v.Name())},
+                {"mountPoint", paths::ToUtf8(v.MountPoint())},
+                {"packageStorePath", paths::ToUtf8(v.PackageStorePath())},
+                {"isSystemVolume", v.IsSystemVolume()},
+                {"isOffline", v.IsOffline()},
+                {"isAppxInstallSupported", v.IsAppxInstallSupported()},
+                {"isFullTrustPackageSupported", v.IsFullTrustPackageSupported()},
+                {"supportsHardLinks", v.SupportsHardLinks()},
+            });
+        }
+        out["volumes"] = vols;
+    } catch (const hresult_error& e) {
+        out["volumes"] = catchJson(e);
+    }
+
+    // 2) Active Windows.System.User enumeration
+    try {
+        json users = json::array();
+        for (const User& u : User::FindAllAsync().get()) {
+            users.push_back({
+                {"nonRoamableId", paths::ToUtf8(u.NonRoamableId())},
+                {"auth", static_cast<int>(u.AuthenticationStatus())},
+                {"type", static_cast<int>(u.Type())},
+            });
+        }
+        out["users"] = users;
+    } catch (const hresult_error& e) {
+        out["users"] = catchJson(e);
+    }
+
+    // 3) Deep inspection of target package + Vault + ScummVM side by side
+    std::string targetFullName;
+    json inspect = json::array();
+    auto inspectFam = [&](const std::string& fam) {
+        json entry = {{"queryFamily", fam}};
+        try {
+            Package found{nullptr};
+            for (const Package& p : pm.FindPackagesForUser(L"")) {
+                if (_stricmp(paths::ToUtf8(p.Id().FamilyName()).c_str(), fam.c_str()) == 0) {
+                    found = p;
+                    break;
+                }
+            }
+            if (!found) {
+                entry["found"] = false;
+                inspect.push_back(entry);
+                return;
+            }
+            entry["found"] = true;
+            const std::string full = paths::ToUtf8(found.Id().FullName());
+            if (_stricmp(fam.c_str(), targetFamily.c_str()) == 0) targetFullName = full;
+            entry["fullName"] = full;
+            entry["isDevelopmentMode"] = found.IsDevelopmentMode();
+            entry["signatureKind"] = static_cast<int>(found.SignatureKind());
+            try {
+                entry["installedLocation"] = paths::ToUtf8(found.InstalledLocation().Path());
+            } catch (const hresult_error& e) {
+                entry["installedLocationError"] = catchJson(e);
+            }
+            try {
+                entry["effectiveLocation"] = paths::ToUtf8(found.EffectiveLocation().Path());
+            } catch (const hresult_error& e) {
+                entry["effectiveLocationError"] = catchJson(e);
+            }
+            try {
+                const auto st = found.Status();
+                entry["status"] = {
+                    {"verifyIsOK", st.VerifyIsOK()},
+                    {"licenseIssue", st.LicenseIssue()},
+                    {"tampered", st.Tampered()},
+                    {"needsRemediation", st.NeedsRemediation()},
+                    {"disabled", st.Disabled()},
+                    {"notAvailable", st.NotAvailable()},
+                    {"packageOffline", st.PackageOffline()},
+                    {"servicing", st.Servicing()},
+                    {"dependencyIssue", st.DependencyIssue()},
+                    {"dataOffline", st.DataOffline()},
+                };
+            } catch (const hresult_error& e) {
+                entry["status"] = catchJson(e);
+            }
+            try {
+                json deps = json::array();
+                for (const Package& d : found.Dependencies()) {
+                    deps.push_back({{"fullName", paths::ToUtf8(d.Id().FullName())}, {"isFramework", d.IsFramework()}});
+                }
+                entry["dependencies"] = deps;
+            } catch (const hresult_error& e) {
+                entry["dependencies"] = catchJson(e);
+            }
+            try {
+                json apps = json::array();
+                for (const auto& a : found.GetAppListEntriesAsync().get()) {
+                    apps.push_back({{"aumid", paths::ToUtf8(a.AppUserModelId())},
+                                    {"displayName", paths::ToUtf8(a.DisplayInfo().DisplayName())}});
+                }
+                entry["appListEntries"] = apps;
+            } catch (const hresult_error& e) {
+                entry["appListEntries"] = catchJson(e);
+            }
+            try {
+                json fu = json::array();
+                for (const auto& u : pm.FindUsers(found.Id().FullName())) {
+                    fu.push_back({{"sid", paths::ToUtf8(u.UserSecurityId())},
+                                  {"installState", static_cast<int>(u.InstallState())}});
+                }
+                entry["findUsers"] = fu;
+            } catch (const hresult_error& e) {
+                entry["findUsers"] = catchJson(e);
+            }
+        } catch (const hresult_error& e) {
+            entry["error"] = catchJson(e);
+        }
+        inspect.push_back(entry);
+    };
+    inspectFam(targetFamily);
+    inspectFam(pkg::CurrentFamilyName());
+    inspectFam("ScummVMLauncher_atgxky5qxrpe0");
+    out["inspect"] = inspect;
+
+    // 4) Probe cross-user / provisioning / registration APIs
+    json apis = json::object();
+    try {
+        size_t cnt = 0;
+        for (const auto& p : pm.FindPackages()) { (void)p; ++cnt; }
+        apis["findPackagesAll"] = {{"ok", true}, {"count", cnt}};
+    } catch (const hresult_error& e) {
+        apis["findPackagesAll"] = catchJson(e);
+    }
+    try {
+        size_t cnt = 0;
+        for (const auto& p : pm.FindProvisionedPackages()) { (void)p; ++cnt; }
+        apis["findProvisionedPackages"] = {{"ok", true}, {"count", cnt}};
+    } catch (const hresult_error& e) {
+        apis["findProvisionedPackages"] = catchJson(e);
+    }
+    if (!defaultSid.empty()) {
+        try {
+            size_t cnt = 0;
+            for (const auto& p : pm.FindPackagesForUser(paths::ToWide(defaultSid))) { (void)p; ++cnt; }
+            apis["findPackagesForDefaultSid"] = {{"ok", true}, {"count", cnt}};
+        } catch (const hresult_error& e) {
+            apis["findPackagesForDefaultSid"] = catchJson(e);
+        }
+    }
+
+    if (action == "provision" || action == "all") {
+        try {
+            apis["provisionForAllUsers"] = deployJson(pm.ProvisionPackageForAllUsersAsync(paths::ToWide(targetFamily)).get());
+        } catch (const hresult_error& e) {
+            apis["provisionForAllUsers"] = catchJson(e);
+        }
+        try {
+            PackageAllUserProvisioningOptions opts;
+            apis["provisionForAllUsersOpts"] =
+                deployJson(pm.ProvisionPackageForAllUsersAsync(paths::ToWide(targetFamily), opts).get());
+        } catch (const hresult_error& e) {
+            apis["provisionForAllUsersOpts"] = catchJson(e);
+        }
+    }
+
+    if ((action == "register" || action == "all") && !targetFullName.empty()) {
+        try {
+            apis["registerByFullName"] = deployJson(
+                pm.RegisterPackageByFullNameAsync(paths::ToWide(targetFullName), nullptr, DeploymentOptions::None).get());
+        } catch (const hresult_error& e) {
+            apis["registerByFullName"] = catchJson(e);
+        }
+        try {
+            RegisterPackageOptions ropts;
+            IVector<hstring> names = single_threaded_vector<hstring>();
+            names.Append(paths::ToWide(targetFullName));
+            apis["registerByFullNameOpts"] = deployJson(pm.RegisterPackagesByFullNameAsync(names, ropts).get());
+        } catch (const hresult_error& e) {
+            apis["registerByFullNameOpts"] = catchJson(e);
+        }
+    }
+
+    if (!testUriStr.empty()) {
+        Uri uri(paths::ToWide(testUriStr));
+        if (action == "request-add") {
+            try {
+                apis["requestAddPackage"] = deployJson(
+                    pm.RequestAddPackageAsync(uri, nullptr, DeploymentOptions::None, nullptr, nullptr, nullptr).get());
+            } catch (const hresult_error& e) {
+                apis["requestAddPackage"] = catchJson(e);
+            }
+        } else if (action == "add-classic") {
+            try {
+                apis["addPackageClassic"] =
+                    deployJson(pm.AddPackageAsync(uri, nullptr, DeploymentOptions::ForceApplicationShutdown).get());
+            } catch (const hresult_error& e) {
+                apis["addPackageClassic"] = catchJson(e);
+            }
+        } else if (action == "stage") {
+            try {
+                StagePackageOptions sopts;
+                apis["stageByUri"] = deployJson(pm.StagePackageByUriAsync(uri, sopts).get());
+            } catch (const hresult_error& e) {
+                apis["stageByUri"] = catchJson(e);
+            }
+        }
+    }
+
+    out["apis"] = apis;
+    XBV_LOG_INFO("RestProbe: deploy-matrix completed (target=%s, action=%s)", targetFamily.c_str(), action.c_str());
+    return {200, "application/json", out.dump(2)};
+}
+
+RestProbe::HttpReply RestProbe::HandleRelayStatus() {
+    if (!m_cfg.store) return {503, "application/json", R"({"error":"store unavailable"})"};
+    const auto snap = m_cfg.store->Snapshot();
+    const auto& r = snap->relay;
+    json j = {
+        {"connected", r.connected},
+        {"scanning", snap->relayScanning},
+        {"relayUrl", r.relayUrl},
+        {"hostName", r.hostName},
+        {"displayLabel", r.DisplayLabel()},
+        {"platform", r.platform},
+        {"version", r.version},
+        {"xboxIp", r.xboxIp},
+        {"source", r.source},
+    };
+    return {200, "application/json", j.dump(2)};
+}
+
+RestProbe::HttpReply RestProbe::HandleRelayRegister(const std::string& body) {
+    if (!m_cfg.store) return {503, "application/json", R"({"error":"store unavailable"})"};
+    core::RelayInfo info;
+    if (!core::ParseRelayOfferJson(body, info)) {
+        XBV_LOG_WARN("relay: rejected invalid /api/relay/register payload");
+        return {400, "application/json", R"({"ok":false,"error":"invalid relayUrl or JSON"})"};
+    }
+    info.source = "push";
+    m_cfg.store->SetRelay(info);
+    return {200, "application/json",
+            json({{"ok", true}, {"paired", true}, {"relayUrl", info.relayUrl}, {"hostName", info.hostName}}).dump()};
+}
+
+RestProbe::HttpReply RestProbe::HandleRelayUnregister(const std::string& body) {
+    if (!m_cfg.store) return {503, "application/json", R"({"error":"store unavailable"})"};
+    const json bj = ParseBodyJson(body);
+    const std::string token = bj.is_object() && bj.contains("token") && bj["token"].is_string()
+                                  ? bj["token"].get<std::string>()
+                                  : std::string{};
+    m_cfg.store->ClearRelay(token);
+    return {200, "application/json", R"({"ok":true,"connected":false})"};
 }
 
 }  // namespace xbv::probe

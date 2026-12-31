@@ -109,7 +109,8 @@ private:
     // In-blade sub-pages (no modals): details of a catalog item, USB package list.
     void DetailsPage(Ctx& c);
     void UsbPage(Ctx& c);
-    void OpenLinkQr(const std::string& title, const std::string& url, double time);
+    void OpenLinkQr(const std::string& title, const std::string& url, double time, const std::string& subtitle = {});
+    void OpenRelayGuide(double time, bool fromBlockedAction = false);
     void OpenGitHub(const svc::StoreSnapshot& snap, int itemIndex, double time);
     bool ArmOrConfirmUninstall(const std::string& fullName, double time);  // true = uninstall started
 
@@ -174,6 +175,7 @@ private:
     std::vector<std::pair<ImVec2, double>> m_ripples;  // About page ripple emitters (pos, start)
     double m_nextRipple = 0.0;
     double m_now = 0.0;
+    double m_introWaitStart = -1.0;
     double m_introStart = -1.0;
     bool m_animInit = false;
 
@@ -201,6 +203,7 @@ private:
     bool m_qrLive = false;
     double m_qrOpenedAt = 0.0;
     std::string m_qrTitle;
+    std::string m_qrSubtitle;
     std::string m_qrUrl;
     core::QrCode m_qrCode;
     // Installed / Downloads / Settings
@@ -224,6 +227,9 @@ private:
     // Inline uninstall confirmation: first Y arms it, a second Y within a few seconds confirms.
     std::string m_armedUninstall;
     double m_armedUntil = 0.0;
+    // Inline clean-reinstall confirmation on a failed conflict job in Downloads (press A twice).
+    int m_armedReinstallJob = -1;
+    double m_armedReinstallUntil = 0.0;
     int m_lastBlade = Browse;
     bool m_detailsLive = false, m_keyboardLive = false, m_usbLive = false;  // open since the previous frame
     uint64_t m_seenToast = 0;

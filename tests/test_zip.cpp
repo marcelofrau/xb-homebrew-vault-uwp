@@ -106,3 +106,13 @@ TEST_CASE("Zip", "handles cancellation, missing files, invalid zips, and package
 
     paths::RemoveTree(root);
 }
+
+TEST_CASE("Zip", "rejects packages with colliding output names") {
+    const std::wstring root = MakeTempZipRoot(L"collision");
+    const std::wstring archive = root + L"\\release.zip";
+    CHECK_TRUE(CreateZip(archive, {{"one/App.msix", "first"}, {"two/app.msix", "second"}}));
+    const zip::Extracted result = zip::ExtractPackages(archive, root + L"\\out");
+    CHECK_FALSE(result.ok);
+    CHECK_STR_CONTAINS(result.error, "duplicate");
+    paths::RemoveTree(root);
+}

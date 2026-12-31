@@ -49,9 +49,13 @@ struct App : implements<App, IFrameworkView> {
         m_window = window;
         window.VisibilityChanged([this](auto&&, VisibilityChangedEventArgs const& e) {
             m_visible = e.Visible();
+            XBV_LOG_INFO("window visibility changed: visible=%s", m_visible ? "true" : "false");
             m_audio.SetSuspended(!m_visible);
         });
-        window.Closed([this](auto&&, auto&&) { m_running = false; });
+        window.Closed([this](auto&&, auto&&) {
+            XBV_LOG_INFO("window closed");
+            m_running = false;
+        });
         // B must never navigate the app away; our UI owns "back".
         SystemNavigationManager::GetForCurrentView().BackRequested(
             [](auto&&, BackRequestedEventArgs const& e) { e.Handled(true); });
@@ -69,8 +73,18 @@ struct App : implements<App, IFrameworkView> {
         } catch (...) {
         }
 
+        paths::InitStorage();
         log::Init();
-        XBV_LOG_INFO("XB Homebrew Vault UWP %s starting", XBV_VERSION_STRING);
+        XBV_LOG_INFO("============================================================");
+        XBV_LOG_INFO("XB Homebrew Vault UWP %s starting (pid=%lu)", XBV_VERSION_STRING,
+                     static_cast<unsigned long>(GetCurrentProcessId()));
+        XBV_LOG_INFO("storage: active=%s", paths::StorageSummary().c_str());
+        XBV_LOG_INFO("storage: logFile=%s", paths::ToUtf8(log::CurrentLogFile()).c_str());
+        XBV_LOG_INFO("storage: configPath=%s", paths::ToUtf8(paths::ActiveConfigPath()).c_str());
+        XBV_LOG_INFO("storage: localState=%s", paths::ToUtf8(paths::LocalState()).c_str());
+        XBV_LOG_INFO("storage: localCache=%s", paths::ToUtf8(paths::LocalCache()).c_str());
+        XBV_LOG_INFO("storage: tempState=%s", paths::ToUtf8(paths::TempState()).c_str());
+        for (const std::string& note : paths::StorageProbeNotes()) XBV_LOG_INFO("%s", note.c_str());
 
         // CoreWindow reports 1920x1080 on Xbox even on a 4K TV; render at 1080p
         // and let the scaler stretch (docs/platform-rules.md).
@@ -78,21 +92,31 @@ struct App : implements<App, IFrameworkView> {
             XBV_LOG_ERROR("graphics init failed; exiting");
             return;
         }
+        XBV_LOG_INFO("gfx: D3D11 1920x1080 initialized");
         InitImGui();
+        XBV_LOG_INFO("ui: ImGui and fonts initialized");
 
         m_textures.Init(m_gfx.Device(), paths::LocalCache() + L"\\images");
+        const std::wstring installDir = paths::InstalledLocation();
+        const std::string logoUrl = "file:" + paths::ToUtf8(installDir + L"\\Assets\\Brand\\xbvault-logo.png");
+        const std::string placeholderUrl = "file:" + paths::ToUtf8(installDir + L"\\Assets\\Brand\\placeholder-banner.jpg");
+        const std::string erLogoUrl = "file:" + paths::ToUtf8(installDir + L"\\Assets\\Brand\\emulation-revival-logo.png");
+        // Kick off high-priority WIC decode of packaged brand assets immediately so
+        // xbvault-logo.png is ready before the first rendered startup-intro frame.
+        m_textures.Get(logoUrl);
+        m_textures.Get(placeholderUrl);
+        m_textures.Get(erLogoUrl);
+
         m_gamepad.Init();
         m_store.Start();
-        ui::InitLanguages(paths::InstalledLocation() + L"\\Assets\\Lang");
+        ui::InitLanguages(installDir + L"\\Assets\\Lang");
         ui::SetLanguage(m_store.Snapshot()->settings.language);
         m_audio.Init(m_store.Snapshot()->settings);
         m_shell.Init(&m_store, &m_textures, m_fonts);
         m_shell.SetAudio(&m_audio);
-        m_shell.SetBrandLogo("file:" + paths::ToUtf8(paths::InstalledLocation() + L"\\Assets\\Brand\\xbvault-logo.png"));
-        m_shell.SetPlaceholderArt("file:" +
-                                  paths::ToUtf8(paths::InstalledLocation() + L"\\Assets\\Brand\\placeholder-banner.jpg"));
-        m_shell.SetEmulationRevivalLogo(
-            "file:" + paths::ToUtf8(paths::InstalledLocation() + L"\\Assets\\Brand\\emulation-revival-logo.png"));
+        m_shell.SetBrandLogo(logoUrl);
+        m_shell.SetPlaceholderArt(placeholderUrl);
+        m_shell.SetEmulationRevivalLogo(erLogoUrl);
         {
             probe::Config pcfg;
             pcfg.port = 8765;
@@ -149,6 +173,7 @@ struct App : implements<App, IFrameworkView> {
     }
 
     void Uninitialize() {
+        XBV_LOG_INFO("app shutting down");
         m_probe.Stop();
         m_audio.Shutdown();
         m_store.Stop();
@@ -159,17 +184,22 @@ struct App : implements<App, IFrameworkView> {
             ImGui::DestroyContext();
         }
         m_gfx.Shutdown();
+        XBV_LOG_INFO("app shutdown complete");
         log::Shutdown();
     }
 
 private:
-    void OnActivated(CoreApplicationView const&, IActivatedEventArgs const&) { m_window.Activate(); }
+    void OnActivated(CoreApplicationView const&, IActivatedEventArgs const&) {
+        XBV_LOG_DEBUG("app activated");
+        m_window.Activate();
+    }
     void OnSuspending(IInspectable const&, SuspendingEventArgs const&) {
-        XBV_LOG_INFO("suspending");
+        XBV_LOG_INFO("app suspending; flushing logs");
         m_audio.SetSuspended(true);
+        log::Flush();
     }
     void OnResuming(IInspectable const&, IInspectable const&) {
-        XBV_LOG_INFO("resuming");
+        XBV_LOG_INFO("app resuming");
         m_audio.SetSuspended(false);
     }
 

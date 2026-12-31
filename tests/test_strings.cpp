@@ -94,3 +94,32 @@ TEST_CASE("Strings", "ToUpperUtf8 uppercases ASCII and Latin-1 accented letters"
     // Already-uppercase Latin-1 stays unchanged ("É" = C3 89).
     CHECK_EQ(ToUpperUtf8("\xC3\x89"), std::string("\xC3\x89"));
 }
+
+TEST_CASE("Strings", "LocalizeDeploymentHr translates Xbox HRESULTs into active language") {
+    const std::wstring langDir = std::wstring(XBV_REPO_ROOT_W) + L"src\\XBVault\\Assets\\Lang";
+    InitLanguages(langDir);
+
+    CHECK_TRUE(SetLanguage("pt-BR"));
+    const std::string ptExists = LocalizeDeploymentHr(static_cast<int32_t>(0x80073CFB), "");
+    CHECK_STR_CONTAINS(ptExists, "Device Portal");
+    CHECK_STR_CONTAINS(ptExists, "0x80073CFB");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80070070), ""), "ERROR_DISK_FULL");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073CF0), ""), "0x80073CF0");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073CF1), ""), "0x80073CF1");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073CF3), ""), "0x80073CF3");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073CF6), ""), "0x80073CF6");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073CF9), ""), "0x80073CF9");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073CFA), ""), "0x80073CFA");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073CFD), ""), "0x80073CFD");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073D02), ""), "0x80073D02");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073D06), ""), "0x80073D06");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80073D0A), ""), "0x80073D0A");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x800B0109), ""), "0x800B0109");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80070005), ""), "0x80070005");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x8004090A), ""), "0x8004090A");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x8D160120), ""), "0x8D160120");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80004005), "custom raw"), "custom raw");
+    CHECK_STR_CONTAINS(LocalizeDeploymentHr(static_cast<int32_t>(0x80004005), ""), "0x80004005");
+
+    SetLanguage("en");
+}

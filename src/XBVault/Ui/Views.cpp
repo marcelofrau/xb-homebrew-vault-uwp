@@ -1,6 +1,8 @@
 #include "pch.h"
 #include "Gfx/TextureCache.h"
+#include "Platform/Log.h"
 #include "Platform/PackageService.h"
+#include "Platform/Paths.h"
 #include "Ui/BladeArt.h"
 #include "Ui/Shell.h"
 #include "Ui/Strings.h"
@@ -171,22 +173,32 @@ int Shell::PickFeaturedHero(const svc::StoreSnapshot& snap, double time, bool al
 
 const char* Shell::PrimaryActionLabel(const svc::StoreSnapshot& snap, int itemIndex) const {
     const auto& item = snap.catalog.items[static_cast<size_t>(itemIndex)];
+    if (item.IsPcOnly()) return T(S::OpenProject);
     for (const auto& j : snap.jobs)
         if (j.itemId == item.id && !svc::IsFinished(j.stage))
             return StageLabel(j.stage);
-    switch (snap.StateOf(static_cast<size_t>(itemIndex))) {
-        case core::InstallState::NotInstalled: return T(S::Install);
-        case core::InstallState::UpdateAvailable: return T(S::Update);
-        case core::InstallState::Installed: return T(S::Installed);
-    }
+    const auto st = snap.StateOf(static_cast<size_t>(itemIndex));
+    if (st == core::InstallState::Installed) return T(S::Installed);
+    if (!snap.relay.connected) return T(S::HintRelayGuide);
+    if (st == core::InstallState::UpdateAvailable) return T(S::Update);
     return T(S::Install);
 }
 
 void Shell::PrimaryAction(const svc::StoreSnapshot& snap, int itemIndex) {
     const auto& item = snap.catalog.items[static_cast<size_t>(itemIndex)];
+    if (item.IsPcOnly()) {
+        const std::string url = !item.sourceCodeUrl.empty() ? item.sourceCodeUrl : item.pageUrl;
+        if (!url.empty()) OpenLinkQr(item.title, url, m_now, T(S::PcOnlyMessage));
+        else m_store->Notify(T(S::PcOnlyMessage));
+        return;
+    }
     if (snap.HasActiveJobFor(item.id)) return;
     if (snap.StateOf(static_cast<size_t>(itemIndex)) == core::InstallState::Installed) {
         if (const auto* inst = snap.InstalledFor(static_cast<size_t>(itemIndex))) m_store->Launch(inst->familyName);
+        return;
+    }
+    if (!snap.relay.connected) {
+        OpenRelayGuide(m_now, true);
         return;
     }
     m_store->Install(item.id);
@@ -417,7 +429,8 @@ void Shell::Hero(Ctx& c, int itemIndex, const Rect& r, bool focused, float rotat
                           WithAlpha(m_pal.light, 195), 1.5f);
     }
 
-    dl->AddRect(r.min, r.max, IM_COL32(255, 255, 255, 42), 18.0f, 1.5f, 0);
+    dl->AddRect(r.min, r.max, IM_COL32(255, 255, 255, focused ? 185 : 42), 18.0f, 1.5f, 0);
+    if (focused) SetFocus(c, r, 18.0f);
 }
 
 // ------------------------------------------------------------------ Browse > Featured
@@ -489,7 +502,7 @@ void Shell::FeaturedTab(Ctx& c, const Rect& a) {
         const auto& heroItem = snap.catalog.items[static_cast<size_t>(hero)];
         const bool heroBusy = snap.HasActiveJobFor(heroItem.id);
         const char* heroAct = PrimaryActionLabel(snap, hero);
-        if (snap.StateOf(static_cast<size_t>(hero)) == core::InstallState::Installed && !heroBusy)
+        if (!heroItem.IsPcOnly() && snap.StateOf(static_cast<size_t>(hero)) == core::InstallState::Installed && !heroBusy)
             heroAct = T(S::Launch);
         c.hints.clear();
         if (!heroBusy) c.hints.push_back({"A", heroAct});
@@ -590,33 +603,68 @@ void Shell::BrowseView(Ctx& c) {
     for (int t = 0; t < tabCount; ++t) {
         const char* label = t == 0 ? T(S::TabFeatured) : t == 1 ? T(S::TabAll) : cats[static_cast<size_t>(t - 2)].c_str();
         tabX[t] = totalTabW;
-        tabW[t] = draw::Measure(m_f.displayBold, th::kFontBody, label).x + 38.0f;
+        tabW[t] = draw::Measure(m_f.displayBold, th::kFontBody, label).x + 46.0f;
         totalTabW += tabW[t] + 10.0f;
     }
     const float maxScroll = (std::max)(0.0f, totalTabW - stripW);
     const float targetTabScroll = (std::clamp)(ScrollTarget(m_tabScroll, tabX[m_tab], tabW[m_tab], stripW), 0.0f, maxScroll);
     Ease(m_tabScroll, targetTabScroll);
 
-    dl->PushClipRect(ImVec2(a.min.x - 6, ty - 6), ImVec2(stripMaxX + 6, ty + pillH + 6), true);
+    const bool stripFocused = m_browseZone == 0;
+    dl->PushClipRect(ImVec2(a.min.x - 8, ty - 8), ImVec2(stripMaxX + 8, ty + pillH + 10), true);
+    // Draw inactive category chips first so the active/focused pill lifts cleanly above neighbors.
     for (int t = 0; t < tabCount; ++t) {
+        if (t == m_tab) continue;
         const char* label = t == 0 ? T(S::TabFeatured) : t == 1 ? T(S::TabAll) : cats[static_cast<size_t>(t - 2)].c_str();
         const float px = a.min.x + tabX[t] - m_tabScroll;
         const Rect r{ImVec2(px, ty), ImVec2(px + tabW[t], ty + pillH)};
         if (r.max.x < a.min.x || r.min.x > stripMaxX) continue;
-        const bool isActive = t == m_tab;
-        if (isActive) {
-            m_tabGlide.To(r, 22.0f, c.dt, 18.0f);
-            const ImU32 fill = m_browseZone == 0 ? WithAlpha(m_pal.color, 210) : IM_COL32(255, 255, 255, 0x26);
-            const ImU32 border = m_browseZone == 0 ? IM_COL32(255, 255, 255, 240) : WithAlpha(m_pal.light, 175);
-            dl->AddRectFilled(m_tabGlide.r.min, m_tabGlide.r.max, fill, 22.0f);
-            dl->AddRect(m_tabGlide.r.min, m_tabGlide.r.max, border, 22.0f, 2.0f);
-            if (m_browseZone == 0) SetFocus(c, m_tabGlide.r, 22.0f);
+        const ImU32 fill = stripFocused ? IM_COL32(8, 20, 14, 130) : IM_COL32(8, 16, 24, 90);
+        const ImU32 border = stripFocused ? IM_COL32(255, 255, 255, 44) : IM_COL32(255, 255, 255, 22);
+        const ImU32 textCol = stripFocused ? IM_COL32(0xD8, 0xE6, 0xDC, 215) : InkMuted();
+        dl->AddRectFilled(r.min, r.max, fill, 22.0f);
+        dl->AddRect(r.min, r.max, border, 22.0f, 1.0f);
+        draw::CenteredText(dl, m_f.displayBold, th::kFontBody, r.Center(), textCol, label);
+    }
+    // Active category chip: unmistakable luminous inverted pill when focused (zone 0),
+    // calm tinted glass + bottom accent indicator when focus is on the content below (zone 1).
+    {
+        const char* label =
+            m_tab == 0 ? T(S::TabFeatured) : m_tab == 1 ? T(S::TabAll) : cats[static_cast<size_t>(m_tab - 2)].c_str();
+        const float px = a.min.x + tabX[m_tab] - m_tabScroll;
+        const Rect r{ImVec2(px, ty), ImVec2(px + tabW[m_tab], ty + pillH)};
+        m_tabGlide.To(r, 22.0f, c.dt, 18.0f);
+        if (stripFocused) {
+            const Rect pop{ImVec2(m_tabGlide.r.min.x - 1.5f, m_tabGlide.r.min.y - 1.5f),
+                           ImVec2(m_tabGlide.r.max.x + 1.5f, m_tabGlide.r.max.y + 1.5f)};
+            dl->AddRectFilled(ImVec2(pop.min.x, pop.min.y + 4.0f), ImVec2(pop.max.x, pop.max.y + 4.0f),
+                              IM_COL32(0, 0, 0, 110), 23.0f);
+            dl->AddRectFilled(pop.min, pop.max, IM_COL32(0xF5, 0xFE, 0xEF, 252), 23.0f);
+            draw::CenteredText(dl, m_f.displayBold, th::kFontBody, r.Center(), IM_COL32(0x0A, 0x1E, 0x0F, 255), label);
+            // Subtle directional chevrons inside the focused pill cue horizontal D-pad switching.
+            const float cy = pop.Center().y;
+            const ImU32 chevCol = IM_COL32(0x16, 0x5E, 0x28, 175);
+            if (m_tab > 0) {
+                const float lx = pop.min.x + 12.0f;
+                dl->AddLine(ImVec2(lx + 4.0f, cy - 4.5f), ImVec2(lx, cy), chevCol, 2.0f);
+                dl->AddLine(ImVec2(lx, cy), ImVec2(lx + 4.0f, cy + 4.5f), chevCol, 2.0f);
+            }
+            if (m_tab < tabCount - 1) {
+                const float rx = pop.max.x - 12.0f;
+                dl->AddLine(ImVec2(rx - 4.0f, cy - 4.5f), ImVec2(rx, cy), chevCol, 2.0f);
+                dl->AddLine(ImVec2(rx, cy), ImVec2(rx - 4.0f, cy + 4.5f), chevCol, 2.0f);
+            }
+            SetFocus(c, pop, 23.0f);
         } else {
-            dl->AddRectFilled(r.min, r.max, IM_COL32(8, 16, 24, 95), 22.0f);
-            dl->AddRect(r.min, r.max, IM_COL32(255, 255, 255, 24), 22.0f, 1.0f);
+            dl->AddRectFilled(m_tabGlide.r.min, m_tabGlide.r.max, IM_COL32(10, 26, 16, 140), 22.0f);
+            dl->AddRectFilled(m_tabGlide.r.min, m_tabGlide.r.max, WithAlpha(m_pal.color, 68), 22.0f);
+            dl->AddRect(m_tabGlide.r.min, m_tabGlide.r.max, WithAlpha(m_pal.light, 95), 22.0f, 1.25f);
+            const float barInset = (std::min)(18.0f, m_tabGlide.r.W() * 0.22f);
+            dl->AddRectFilled(ImVec2(m_tabGlide.r.min.x + barInset, m_tabGlide.r.max.y - 3.5f),
+                              ImVec2(m_tabGlide.r.max.x - barInset, m_tabGlide.r.max.y - 0.5f),
+                              WithAlpha(m_pal.light, 235), 2.0f);
+            draw::CenteredText(dl, m_f.displayBold, th::kFontBody, r.Center(), Ink(), label);
         }
-        dl->AddText(m_f.displayBold, th::kFontBody, ImVec2(r.min.x + 19.0f, r.min.y + 9.0f),
-                    isActive ? Ink() : InkMuted(), label);
     }
     // Soft edge fade when tabs overflow horizontally so text never cuts abruptly.
     const ImU32 fadeSolid = WithAlpha(m_pal.mid, 240), fadeClear = m_pal.mid & ~IM_COL32_A_MASK;
@@ -703,13 +751,32 @@ void Shell::InstalledView(Ctx& c) {
         draw::Pill(dl, m_f.displayBold, th::kFontSmall, ImVec2(a0.max.x - w, a0.min.y + 2.0f),
                    WithAlpha(th::kWarning, 235), IM_COL32(0x16, 0x12, 0x06, 255), badge.c_str());
         if (!c.overlayOpen && c.in->Has(Action::View)) {
-            m_store->UpdateAll();
-            m_blade = Downloads;
+            if (!snap.relay.connected) {
+                OpenRelayGuide(c.time, true);
+            } else {
+                m_store->UpdateAll();
+                m_blade = Downloads;
+            }
         }
     }
     const std::string heading = std::string(T(S::BladeInstalled)) + " (" + std::to_string(n) + ")";
     dl->AddText(m_f.displayBold, th::kFontHeading, a0.min, InkMuted(), heading.c_str());
-    const Rect a{ImVec2(a0.min.x, a0.min.y + 58.0f), a0.max};
+    float gridTop = a0.min.y + 58.0f;
+    if (!snap.relay.connected) {
+        const Rect rb{ImVec2(a0.min.x, a0.min.y + 50.0f), ImVec2(a0.max.x, a0.min.y + 88.0f)};
+        dl->AddRectFilled(rb.min, rb.max, IM_COL32(0x3A, 0x24, 0x0A, 200), 10.0f);
+        dl->AddRect(rb.min, rb.max, IM_COL32(0xF5, 0xB8, 0x3D, 165), 10.0f, 1.0f);
+        const ImVec2 sc(rb.min.x + 18.0f, rb.Center().y);
+        dl->AddCircle(sc, 6.2f, IM_COL32(0xFF, 0xC2, 0x48, 72), 16, 1.8f);
+        const float a0s = static_cast<float>(c.time * 4.4);
+        dl->PathClear();
+        dl->PathArcTo(sc, 6.2f, a0s, a0s + 3.5f, 14);
+        dl->PathStroke(IM_COL32(0xFF, 0xCE, 0x54, 245), 2.0f, ImDrawFlags_None);
+        draw::Text(dl, m_f.bodyBold, th::kFontSmall - 1, ImVec2(rb.min.x + 34.0f, rb.min.y + 8.0f),
+                   IM_COL32(0xFF, 0xE6, 0xB0, 255), T(S::RelayBannerHint), rb.W() - 46.0f);
+        gridTop = rb.max.y + 14.0f;
+    }
+    const Rect a{ImVec2(a0.min.x, gridTop), a0.max};
 
     if (n == 0) {
         dl->AddText(m_f.displayBold, th::kFontHeading, a.min, InkMuted(), T(S::NoInstalled));
@@ -740,7 +807,10 @@ void Shell::InstalledView(Ctx& c) {
         if (!selUninstalling) {
             if (in.Has(Action::Accept)) m_store->Launch(sel.familyName);
             if (in.Has(Action::Secondary) && selUpdate) PrimaryAction(snap, selItem);
-            if (in.Has(Action::Search)) ArmOrConfirmUninstall(sel.fullName, c.time);
+            if (in.Has(Action::Search)) {
+                if (snap.relay.connected) ArmOrConfirmUninstall(sel.fullName, c.time);
+                else OpenRelayGuide(c.time, true);
+            }
         }
         if (in.Has(Action::Menu) && selItem >= 0) m_detailsItem = selItem;
     }
@@ -870,11 +940,12 @@ void Shell::InstalledView(Ctx& c) {
     c.hints.clear();
     if (!selUninstalling) {
         c.hints.push_back({"A", T(S::Launch)});
-        if (selUpdate) c.hints.push_back({"X", T(S::Update)});
-        c.hints.push_back({"Y", selArmed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
+        if (selUpdate) c.hints.push_back({"X", snap.relay.connected ? T(S::Update) : T(S::HintRelayGuide)});
+        c.hints.push_back({"Y", !snap.relay.connected ? T(S::HintRelayGuide)
+                                                      : (selArmed ? T(S::ConfirmUninstall) : T(S::Uninstall))});
     }
     if (selItem >= 0) c.hints.push_back({"Menu", T(S::Details)});
-    if (updatable > 0) c.hints.push_back({"View", T(S::UpdateAll)});
+    if (updatable > 0 && snap.relay.connected) c.hints.push_back({"View", T(S::UpdateAll)});
 }
 
 // ------------------------------------------------------------------ Downloads
@@ -990,20 +1061,39 @@ void Shell::DownloadsView(Ctx& c) {
     const core::InstalledPackage* selInstalled =
         selCatIdx >= 0 ? snap.InstalledFor(static_cast<size_t>(selCatIdx)) : nullptr;
 
+    if (m_armedReinstallJob >= 0 && c.time > m_armedReinstallUntil) m_armedReinstallJob = -1;
+    const bool selCanCleanReinstall =
+        sel.stage == svc::JobStage::Failed && !sel.conflictPackageFullName.empty() && snap.relay.connected;
+
     if (!c.overlayOpen) {
+        const int prevIdx = m_downloadsIndex;
         if (c.in->Has(Action::Up)) m_downloadsIndex = (std::max)(0, m_downloadsIndex - 1);
         if (c.in->Has(Action::Down)) m_downloadsIndex = (std::min)(n - 1, m_downloadsIndex + 1);
+        if (m_downloadsIndex != prevIdx || c.in->Has(Action::Back)) m_armedReinstallJob = -1;
         if (c.in->Has(Action::Secondary) && !svc::IsFinished(sel.stage) && sel.stage != svc::JobStage::Installing)
             m_store->Cancel(sel.id);
-        if (c.in->Has(Action::Search) && finishedCount > 0) m_store->ClearFinished();
+        if (c.in->Has(Action::Search) && finishedCount > 0) {
+            m_armedReinstallJob = -1;
+            m_store->ClearFinished();
+        }
         if (c.in->Has(Action::Accept)) {
-            if (sel.selfUpdate && snap.self.state == svc::SelfUpdate::State::ReadyToRestart)
+            if (sel.selfUpdate && snap.self.state == svc::SelfUpdate::State::ReadyToRestart) {
                 pkg::RestartApp();
-            else if ((sel.stage == svc::JobStage::Failed || sel.stage == svc::JobStage::Cancelled) &&
-                     !sel.itemId.empty())
-                m_store->Install(sel.itemId);
-            else if (sel.stage == svc::JobStage::Done && selInstalled)
+            } else if (selCanCleanReinstall) {
+                if (m_armedReinstallJob == sel.id && c.time <= m_armedReinstallUntil) {
+                    m_armedReinstallJob = -1;
+                    m_store->ReinstallClean(sel.id);
+                } else {
+                    m_armedReinstallJob = sel.id;
+                    m_armedReinstallUntil = c.time + 5.0;
+                }
+            } else if ((sel.stage == svc::JobStage::Failed || sel.stage == svc::JobStage::Cancelled) &&
+                       !sel.itemId.empty()) {
+                if (!snap.relay.connected) OpenRelayGuide(c.time, true);
+                else m_store->Install(sel.itemId);
+            } else if (sel.stage == svc::JobStage::Done && selInstalled) {
                 m_store->Launch(selInstalled->familyName);
+            }
         }
     }
 
@@ -1039,7 +1129,7 @@ void Shell::DownloadsView(Ctx& c) {
     const Rect list{ImVec2(a.min.x, hdr.max.y + 16.0f), a.max};
     const float gap = 14.0f;
     auto cardHeight = [](const svc::Job& j) -> float {
-        return svc::IsFinished(j.stage) ? (j.stage == svc::JobStage::Failed ? 126.0f : 108.0f) : 196.0f;
+        return svc::IsFinished(j.stage) ? (j.stage == svc::JobStage::Failed ? 150.0f : 108.0f) : 196.0f;
     };
 
     std::vector<float> cardY(static_cast<size_t>(n));
@@ -1268,17 +1358,28 @@ void Shell::DownloadsView(Ctx& c) {
             GradientProgressBar(dl, Rect{ImVec2(cx0, stLabelY + 23.0f), ImVec2(cx1, stLabelY + 34.0f)}, stAnim,
                                 accentCol, accentColRight);
         } else if (j.stage == svc::JobStage::Failed) {
-            // Inline crimson error box so failure reason is immediately legible.
-            const Rect errBox{ImVec2(cx0, r.min.y + 60.0f), ImVec2(cx1, r.max.y - 14.0f)};
-            dl->AddRectFilled(errBox.min, errBox.max, IM_COL32(0x4E, 0x16, 0x16, 175), 10.0f);
-            dl->AddRect(errBox.min, errBox.max, IM_COL32(0xF0, 0x56, 0x4E, 145), 10.0f, 1.0f);
-            draw::Text(dl, m_f.mono, th::kFontSmall, ImVec2(errBox.min.x + 14.0f, errBox.Center().y - 10.0f),
-                       IM_COL32(0xFF, 0xC4, 0xBE, 255), j.message.c_str(), errBox.W() - 28.0f);
+            // Inline crimson error box with multi-line wrapping; switches to amber confirmation
+            // highlight when the user arms Uninstall & Reinstall on a conflict card.
+            const bool armedClean = (m_armedReinstallJob == j.id && c.time <= m_armedReinstallUntil);
+            const Rect errBox{ImVec2(cx0, r.min.y + 56.0f), ImVec2(cx1, r.max.y - 14.0f)};
+            dl->AddRectFilled(errBox.min, errBox.max,
+                              armedClean ? IM_COL32(0x5A, 0x36, 0x0C, 210) : IM_COL32(0x4E, 0x16, 0x16, 175), 10.0f);
+            dl->AddRect(errBox.min, errBox.max,
+                        armedClean ? IM_COL32(0xFF, 0xC4, 0x4E, 215) : IM_COL32(0xF0, 0x56, 0x4E, 145), 10.0f, 1.25f);
+            const char* boxMsg = armedClean ? T(S::ConfirmReinstallClean) : j.message.c_str();
+            draw::Paragraph(dl, armedClean ? m_f.displayBold : m_f.body, th::kFontSmall + 1,
+                            ImVec2(errBox.min.x + 14.0f, errBox.min.y + 10.0f),
+                            armedClean ? IM_COL32(0xFF, 0xEC, 0xB8, 255) : IM_COL32(0xFF, 0xCA, 0xC4, 255), boxMsg,
+                            errBox.W() - 28.0f, 3);
         } else {
             // Done or Cancelled
             const ImU32 msgCol = j.stage == svc::JobStage::Done ? IM_COL32(0x9E, 0xFA, 0xB4, 225) : InkMuted();
-            draw::Text(dl, m_f.body, th::kFontBody, ImVec2(cx0, r.min.y + 60.0f), msgCol, j.message.c_str(),
-                       cx1 - cx0);
+            const char* doneMsg = j.message.c_str();
+            if (j.stage == svc::JobStage::Done && (j.message.empty() || j.message == "Installed"))
+                doneMsg = T(S::ToastInstalled);
+            else if (j.stage == svc::JobStage::Cancelled && (j.message.empty() || j.message == "Cancelled"))
+                doneMsg = T(S::StageCancelled);
+            draw::Text(dl, m_f.body, th::kFontBody, ImVec2(cx0, r.min.y + 60.0f), msgCol, doneMsg, cx1 - cx0);
         }
     }
     dl->PopClipRect();
@@ -1288,8 +1389,12 @@ void Shell::DownloadsView(Ctx& c) {
         c.hints.push_back({"A", T(S::RestartNow)});
     else if (!svc::IsFinished(sel.stage) && sel.stage != svc::JobStage::Installing)
         c.hints.push_back({"X", T(S::Cancel)});
+    else if (selCanCleanReinstall)
+        c.hints.push_back(
+            {"A", (m_armedReinstallJob == sel.id && c.time <= m_armedReinstallUntil) ? T(S::ConfirmReinstallClean)
+                                                                                     : T(S::ReinstallClean)});
     else if ((sel.stage == svc::JobStage::Failed || sel.stage == svc::JobStage::Cancelled) && !sel.itemId.empty())
-        c.hints.push_back({"A", T(S::Retry)});
+        c.hints.push_back({"A", snap.relay.connected ? T(S::Retry) : T(S::HintRelayGuide)});
     else if (sel.stage == svc::JobStage::Done && selInstalled)
         c.hints.push_back({"A", T(S::Launch)});
     if (finishedCount > 0) c.hints.push_back({"Y", T(S::ClearFinished)});
@@ -1388,8 +1493,8 @@ void Shell::SettingsView(Ctx& c) {
     enum Id {
         kSfxToggle, kSfxVol, kBgmToggle, kBgmVol,
         kLanguage, kAnimBg, kRotateSec, kShowExp,
-        kUrl, kUsb, kUpdateAll,
-        kSelf, kRefresh, kClearStaging, kClearImages, kResetDefaults,
+        kRelayScan, kRelayGuide, kUrl, kUsb, kUpdateAll,
+        kSelf, kRefresh, kClearStaging, kClearImages, kResetDefaults, kRestartApp,
     };
     struct Row {
         Id id;
@@ -1445,16 +1550,27 @@ void Shell::SettingsView(Ctx& c) {
         rows.push_back({kShowExp, Kind::Toggle, T(S::SetShowExp), T(S::SetShowExpDesc), "", cfg.showExperimental, 0,
                         true, false});
     } else if (m_settingsCat == 2) {
-        rows.push_back({kUrl, Kind::Action, T(S::SetInstallUrl), T(S::SetInstallUrlDesc), T(S::OptKeyboard), false, 0,
-                        true, false});
+        const std::string relayVal = snap.relay.connected
+                                         ? (std::string(T(S::OptConnected)) + ": " + snap.relay.DisplayLabel())
+                                         : (snap.relayScanning ? std::string(T(S::OptScanning)) : std::string(T(S::OptOffline)));
+        rows.push_back({kRelayScan, Kind::Action, T(S::RelayScanBtn), T(S::RelayScanDesc), relayVal, false, 0,
+                        !snap.relayScanning, false});
+        rows.push_back({kRelayGuide, Kind::Action, T(S::RelayGuideBtn), T(S::RelayGuideDesc), T(S::OptGuideQr), false,
+                        0, true, false});
+        rows.push_back({kUrl, Kind::Action, T(S::SetInstallUrl), T(S::SetInstallUrlDesc),
+                        snap.relay.connected ? T(S::OptKeyboard) : T(S::OptOffline), false, 0, true,
+                        !snap.relay.connected});
         rows.push_back({kUsb, Kind::Action, T(S::SetInstallFile), T(S::SetInstallFileDesc),
-                        snap.scannedLocal ? (std::to_string(snap.localPackages.size()) + " " + T(S::OptFound))
-                                          : T(S::OptScanDrives),
-                        false, 0, true, false});
+                        !snap.relay.connected ? T(S::OptOffline)
+                        : snap.scannedLocal   ? (std::to_string(snap.localPackages.size()) + " " + T(S::OptFound))
+                                              : T(S::OptScanDrives),
+                        false, 0, true, !snap.relay.connected});
         rows.push_back({kUpdateAll, Kind::Action,
                         std::string(T(S::UpdateAll)) + " (" + std::to_string(updatable) + ")", T(S::SetUpdateAllDesc),
-                        updatable > 0 ? (std::to_string(updatable) + " " + T(S::OptReady)) : T(S::OptAllUpToDate),
-                        false, 0, updatable > 0, updatable == 0});
+                        !snap.relay.connected ? T(S::OptOffline)
+                        : updatable > 0       ? (std::to_string(updatable) + " " + T(S::OptReady))
+                                              : T(S::OptAllUpToDate),
+                        false, 0, updatable > 0, updatable == 0 || !snap.relay.connected});
     } else {
         rows.push_back({kSelf, Kind::Action, selfLabel, T(S::SetSelfDesc), selfValue, false, 0,
                         snap.self.state != St::Checking && snap.self.state != St::Installing, false});
@@ -1467,6 +1583,8 @@ void Shell::SettingsView(Ctx& c) {
                         0, true, false});
         rows.push_back({kResetDefaults, Kind::Action, T(S::SetResetDefaults), T(S::SetResetDefaultsDesc),
                         T(S::OptDefaults), false, 0, true, false});
+        rows.push_back({kRestartApp, Kind::Action, T(S::SetRestart), T(S::SetRestartDesc), T(S::OptRestart), false, 0,
+                        true, false});
     }
 
     int& rowIdx = m_settingsRow[m_settingsCat];
@@ -1553,24 +1671,44 @@ void Shell::SettingsView(Ctx& c) {
                 if (in.Has(Action::Left) || in.Has(Action::Back)) m_settingsZone = 0;
                 if (in.Has(Action::Accept) && sel.enabled) {
                     switch (sel.id) {
+                        case kRelayScan: m_store->DiscoverRelay(); break;
+                        case kRelayGuide: OpenRelayGuide(c.time, false); break;
                         case kSelf:
                             if (snap.self.state == St::Available) {
-                                const std::string url = snap.self.releaseUrl.empty()
-                                                            ? (std::string("https://github.com/") + svc::kSelfRepo + "/releases/latest")
-                                                            : snap.self.releaseUrl;
-                                OpenLinkQr("XB Homebrew Vault  v" + snap.self.latest, url, c.time);
+                                if (snap.relay.connected) {
+                                    m_store->InstallSelfUpdate();
+                                    m_blade = Downloads;
+                                } else {
+                                    const std::string url = snap.self.releaseUrl.empty()
+                                                                ? (std::string("https://github.com/") + svc::kSelfRepo + "/releases/latest")
+                                                                : snap.self.releaseUrl;
+                                    OpenLinkQr("XB Homebrew Vault  v" + snap.self.latest, url, c.time);
+                                }
                             } else if (snap.self.state == St::ReadyToRestart) {
                                 pkg::RestartApp();
                             } else {
                                 m_store->CheckSelfUpdate();
                             }
                             break;
-                        case kUpdateAll: m_store->UpdateAll(); m_blade = Downloads; break;
-                        case kUrl: m_keyboard.Open(T(S::UrlTitle), "https://"); break;
+                        case kUpdateAll:
+                            if (!snap.relay.connected) OpenRelayGuide(c.time, true);
+                            else {
+                                m_store->UpdateAll();
+                                m_blade = Downloads;
+                            }
+                            break;
+                        case kUrl:
+                            if (!snap.relay.connected) OpenRelayGuide(c.time, true);
+                            else m_keyboard.Open(T(S::UrlTitle), "https://");
+                            break;
                         case kUsb:
-                            m_usbOpen = true;
-                            m_usbIndex = 0;
-                            if (!snap.scanningLocal && !snap.scannedLocal) m_store->ScanLocalPackages();
+                            if (!snap.relay.connected) {
+                                OpenRelayGuide(c.time, true);
+                            } else {
+                                m_usbOpen = true;
+                                m_usbIndex = 0;
+                                if (!snap.scanningLocal && !snap.scannedLocal) m_store->ScanLocalPackages();
+                            }
                             break;
                         case kRefresh:
                             m_store->RefreshCatalog(true);
@@ -1581,12 +1719,17 @@ void Shell::SettingsView(Ctx& c) {
                         case kClearImages:
                             if (m_textures) m_textures->ClearRemoteCache();
                             m_prefetchedCatalogSerial = 0;
-                            m_store->Notify("Image cache cleared");
+                            m_store->Notify(T(S::ToastImagesCleared));
                             break;
                         case kResetDefaults:
                             m_store->ResetSettings();
                             if (m_audio) m_audio->ApplySettings(core::AppSettings{});
                             SetLanguage(core::AppSettings{}.language);
+                            break;
+                        case kRestartApp:
+                            XBV_LOG_INFO("ui: user triggered Restart app from Settings -> System");
+                            log::Flush();
+                            pkg::RestartApp();
                             break;
                         default: break;
                     }
@@ -1636,7 +1779,7 @@ void Shell::SettingsView(Ctx& c) {
 
     // Compact live status summary card at bottom of sidebar
     {
-        const Rect stat{ImVec2(side.min.x + 14.0f, side.max.y - 134.0f), ImVec2(side.max.x - 14.0f, side.max.y - 16.0f)};
+        const Rect stat{ImVec2(side.min.x + 14.0f, side.max.y - 180.0f), ImVec2(side.max.x - 14.0f, side.max.y - 16.0f)};
         dl->AddRectFilled(stat.min, stat.max, IM_COL32(255, 255, 255, 12), 12.0f);
         dl->AddRect(stat.min, stat.max, IM_COL32(255, 255, 255, 24), 12.0f, 1.0f);
         draw::TrackedText(dl, m_f.displayBold, th::kFontSmall - 4, ImVec2(stat.min.x + 14.0f, stat.min.y + 12.0f),
@@ -1644,10 +1787,18 @@ void Shell::SettingsView(Ctx& c) {
         const std::string sfxLine = "SFX: " + (cfg.sfxEnabled ? (std::to_string(cfg.sfxVolume) + "%") : std::string(T(S::OptOff)));
         const std::string bgmLine = "BGM: " + (cfg.bgmEnabled ? (std::to_string(cfg.bgmVolume) + "%") : std::string(T(S::OptOff)));
         const std::string langLine = std::string(T(S::SetLanguage)) + ": " + CurrentLanguageCode();
-        dl->AddText(m_f.mono, th::kFontSmall - 2, ImVec2(stat.min.x + 14.0f, stat.min.y + 38.0f), Ink(), sfxLine.c_str());
-        dl->AddText(m_f.mono, th::kFontSmall - 2, ImVec2(stat.min.x + 14.0f, stat.min.y + 62.0f), Ink(), bgmLine.c_str());
-        dl->AddText(m_f.mono, th::kFontSmall - 2, ImVec2(stat.min.x + 14.0f, stat.min.y + 86.0f), InkMuted(),
+        const std::string storLine = "Dir: " + paths::StorageSummary();
+        const std::string relayLine = std::string(T(S::RelayConnectedBadge)) + ": " +
+                                      (snap.relay.connected ? snap.relay.DisplayLabel() : std::string(T(S::OptOffline)));
+        dl->AddText(m_f.mono, th::kFontSmall - 2, ImVec2(stat.min.x + 14.0f, stat.min.y + 36.0f), Ink(), sfxLine.c_str());
+        dl->AddText(m_f.mono, th::kFontSmall - 2, ImVec2(stat.min.x + 14.0f, stat.min.y + 59.0f), Ink(), bgmLine.c_str());
+        dl->AddText(m_f.mono, th::kFontSmall - 2, ImVec2(stat.min.x + 14.0f, stat.min.y + 82.0f), InkMuted(),
                     langLine.c_str());
+        draw::Text(dl, m_f.mono, th::kFontSmall - 3, ImVec2(stat.min.x + 14.0f, stat.min.y + 106.0f),
+                   paths::HasExternalStorage() ? m_pal.light : InkMuted(), storLine.c_str(), stat.W() - 28.0f);
+        draw::Text(dl, m_f.mono, th::kFontSmall - 3, ImVec2(stat.min.x + 14.0f, stat.min.y + 130.0f),
+                   snap.relay.connected ? IM_COL32(0x7C, 0xF5, 0x98, 255) : IM_COL32(0xFF, 0xCE, 0x6A, 255),
+                   relayLine.c_str(), stat.W() - 28.0f);
     }
 
     // ---- Right Options Panel
@@ -1781,10 +1932,15 @@ void Shell::AboutView(Ctx& c) {
     if (!c.overlayOpen) {
         if (c.in->Has(Action::Accept)) {
             if (su.state == St::Available) {
-                const std::string url = su.releaseUrl.empty()
-                                            ? (std::string("https://github.com/") + svc::kSelfRepo + "/releases/latest")
-                                            : su.releaseUrl;
-                OpenLinkQr("XB Homebrew Vault  v" + su.latest, url, t);
+                if (snap.relay.connected) {
+                    m_store->InstallSelfUpdate();
+                    m_blade = Downloads;
+                } else {
+                    const std::string url = su.releaseUrl.empty()
+                                                ? (std::string("https://github.com/") + svc::kSelfRepo + "/releases/latest")
+                                                : su.releaseUrl;
+                    OpenLinkQr("XB Homebrew Vault  v" + su.latest, url, t);
+                }
             } else if (su.state == St::ReadyToRestart) {
                 pkg::RestartApp();
             } else if (su.state != St::Checking && su.state != St::Installing) {

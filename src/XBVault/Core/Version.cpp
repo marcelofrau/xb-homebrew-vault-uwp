@@ -22,6 +22,7 @@ std::optional<Version> Version::Parse(std::string_view text) {
         if (ec != std::errc{} || end != piece.data() + piece.size()) return std::nullopt;
         parts[count++] = value;
         if (dot == std::string_view::npos) break;
+        if (count == 4) return std::nullopt;
         pos = dot + 1;
     }
     if (count == 0) return std::nullopt;

@@ -48,3 +48,21 @@ measurement** (console, OS build, command, output).
 - VS 2026 packaging insists on `mp:PhoneIdentity` (APPX1673, seen while building this repo on 2026-12-30), so the manifest carries one.
 - Changing `Identity Name` resets Dev Home config (`devmode-limitations.md:71-72`).
 - Don't depend on `checknetisolation loopbackexempt`; it resets on reboot (`xb-vault-uwp-plan.md:213`).
+
+## Package deployment & user registration (measured live on Series X, OS `10.0.26100.9691`, 2026-12-31)
+
+- `PackageManager::AddPackageByUriAsync`, `AddPackageAsync`, `RequestAddPackageAsync`,
+  `RegisterPackageByFullNameAsync`, and `ProvisionPackageForAllUsersAsync` (even with
+  `<rescap:Capability Name="runFullTrust" />` and after a full console reboot) only
+  register packages for `XBOX\UserMgr2` (SID `-1004`), never for `XBOX\DefaultAccount`
+  (SID `-503`).
+- Packages registered only for `UserMgr2` do not appear in Dev Home and fail to launch
+  from Vault (`LaunchAsync() -> false`), Dev Home (`0x80070490`), and Device Portal
+  (`0x8D160120` / `-1927937760`).
+- `PackageManager::FindPackagesForUser(<DefaultAccount SID>)` **succeeds** (`ok: true`,
+  returns all `DefaultAccount` packages), while `FindPackages()`, `FindProvisionedPackages()`,
+  and `FindUsers()` return `0x80070005` (`E_ACCESSDENIED`).
+- Only Xbox Device Portal (`:11443`, running in `SystemOS`) registers and removes packages
+  for `DefaultAccount + UserMgr2`. XB Homebrew Vault UWP therefore delegates install,
+  update, self-update, and uninstall through the LAN Companion Relay in XB Homebrew Vault
+  Desktop/Android `>= 3.0.0` (see `docs/relay-protocol.md`).

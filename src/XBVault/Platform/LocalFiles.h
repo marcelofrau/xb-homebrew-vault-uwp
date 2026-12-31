@@ -20,8 +20,8 @@ struct LocalFile {
     uint64_t size = 0;
 };
 
-// Scans D:..Z: (C: is the OS) down to `maxDepth` folder levels, skipping system
-// folders, at most `maxResults` files. Blocking: worker threads only.
+// Scans the dedicated `<USB>:\xb-vault\install` folder (up to `maxDepth` subfolder levels)
+// for `.msix`/`.appx`/bundles/`.zip`, at most `maxResults` files. Blocking: worker threads only.
 std::vector<LocalFile> FindPackageFiles(int maxDepth = 3, size_t maxResults = 400);
 
 // CopyFileFromAppW wrapper (used when the deployment service can't read the source in place).

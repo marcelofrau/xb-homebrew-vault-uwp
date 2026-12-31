@@ -8,6 +8,7 @@
 #include "Core/Catalog.h"
 #include "Core/Installed.h"
 #include "Core/Overrides.h"
+#include "Core/RelayProtocol.h"
 #include "Core/Settings.h"
 #include "Platform/LocalFiles.h"
 
@@ -40,7 +41,10 @@ struct Job {
     uint64_t bytesDone = 0, bytesTotal = 0;
     uint64_t speedBytesPerSec = 0;
     std::string message;
-    bool selfUpdate = false;  // installing a newer XB Homebrew Vault
+    bool selfUpdate = false;              // installing a newer XB Homebrew Vault
+    std::string conflictPackageFullName;  // non-empty when failed due to existing package conflict (offers Uninstall & Reinstall)
+    std::string sourceUrl;                // retained for clean-reinstall of URL jobs
+    std::wstring sourceLocalFile;         // retained for clean-reinstall of USB/local jobs
 };
 
 enum class CatalogStatus { Loading, Ready, Offline, Error };
@@ -77,6 +81,8 @@ struct StoreSnapshot {
     bool scanningLocal = false;
     bool scannedLocal = false;
     std::vector<files::LocalFile> localPackages;
+    core::RelayInfo relay;
+    bool relayScanning = false;
     uint64_t stagingFreeBytes = 0;
     core::AppSettings settings;
     std::string toast;  // last user-facing notice
@@ -101,6 +107,7 @@ public:
     void Install(const std::string& itemId);
     void InstallFromUrl(const std::string& url);          // M3: needs on-screen keyboard UI
     void InstallFromFile(const std::wstring& localPath);  // M3: needs FileOpenPicker / USB browser UI
+    void ReinstallClean(int failedJobId);
     void Uninstall(const std::string& fullName);
     void Launch(const std::string& familyName);
     void ClearStagingCache();
@@ -110,6 +117,9 @@ public:
     void CheckSelfUpdate();
     void InstallSelfUpdate();
     void ScanLocalPackages();
+    void SetRelay(const core::RelayInfo& info);
+    void ClearRelay(const std::string& tokenIfMatch = {});
+    void DiscoverRelay();
     void UpdateSettings(const core::AppSettings& next);
     void ResetSettings();
     void Notify(const std::string& text);
@@ -138,18 +148,25 @@ private:
 
     void DoLoadCatalog(bool force);
     void DoListInstalled();
-    void DoInstall(int jobId, std::string itemId, std::string url, std::wstring localFile);
+    void DoInstall(int jobId, std::string itemId, std::string url, std::wstring localFile,
+                   std::string replaceFullName = {});
     void DoLoadOverrides();
     void DoCheckSelfUpdate();
+    void DoRelayWatchLoop();
     bool IsCancelled(int jobId);
     int AddJob(const std::string& itemId, const std::string& title, const std::string& imageUrl = {},
-               bool selfUpdate = false);
+               bool selfUpdate = false, const std::string& sourceUrl = {}, const std::wstring& sourceLocalFile = {});
     void UpdateJob(int jobId, const std::function<void(Job&)>& mutate, bool throttle = false);
 
     mutable std::mutex m_snapMutex;
     std::shared_ptr<const StoreSnapshot> m_snap = std::make_shared<StoreSnapshot>();
     Worker m_control;
     Worker m_jobs;
+    std::thread m_relayThread;
+    std::mutex m_relayWaitMutex;
+    std::condition_variable m_relayWaitCv;
+    bool m_relayStop = false;
+    bool m_relayScanRequested = false;
     std::atomic<int> m_nextJobId{1};
     std::mutex m_cancelMutex;
     std::set<int> m_cancelled;

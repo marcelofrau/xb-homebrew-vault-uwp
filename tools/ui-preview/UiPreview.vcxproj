@@ -34,7 +34,7 @@
     <ClCompile>
       <PreprocessorDefinitions>_CONSOLE;UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;IMGUI_DISABLE_OBSOLETE_FUNCTIONS;XBV_UI_PREVIEW;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PreprocessorDefinitions Condition="'$(Configuration)' == 'Release'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(AppSrc);$(RepoRoot)third_party;$(RepoRoot)third_party\imgui;$(RepoRoot)out\obj\$(Configuration)\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(AppSrc);$(RepoRoot)third_party;$(RepoRoot)third_party\imgui;$(RepoRoot)third_party\spdlog\include;$(RepoRoot)out\obj\$(Configuration)\generated;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalOptions>/utf-8 /bigobj /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
@@ -45,7 +45,7 @@
       <Optimization Condition="'$(Configuration)' == 'Release'">MaxSpeed</Optimization>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>windowsapp.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;windowscodecs.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>windowsapp.lib;d3d11.lib;dxgi.lib;d3dcompiler.lib;windowscodecs.lib;ole32.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Console</SubSystem>
       <StackReserveSize>8388608</StackReserveSize>
     </Link>
@@ -55,6 +55,7 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="$(AppSrc)Ui\Keyboard.cpp" />
     <ClCompile Include="$(AppSrc)Platform\LocalFiles.cpp" />
+    <ClCompile Include="$(AppSrc)Core\PackageDiagnostics.cpp" />
     <ClCompile Include="$(AppSrc)Core\PackageIdentity.cpp" />
     <ClCompile Include="$(AppSrc)Core\AssetClassifier.cpp" />
     <ClCompile Include="$(AppSrc)Core\Catalog.cpp" />
@@ -62,6 +63,7 @@
     <ClCompile Include="$(AppSrc)Core\Overrides.cpp" />
     <ClCompile Include="$(AppSrc)Core\Playlist.cpp" />
     <ClCompile Include="$(AppSrc)Core\QrCode.cpp" />
+    <ClCompile Include="$(AppSrc)Core\RelayProtocol.cpp" />
     <ClCompile Include="$(AppSrc)Core\SelfUpdateCheck.cpp" />
     <ClCompile Include="$(AppSrc)Core\Settings.cpp" />
     <ClCompile Include="$(AppSrc)Core\Version.cpp" />
@@ -72,6 +74,7 @@
     <ClCompile Include="$(AppSrc)Platform\Log.cpp" />
     <ClCompile Include="$(AppSrc)Platform\PackageService.cpp" />
     <ClCompile Include="$(AppSrc)Platform\Paths.cpp" />
+    <ClCompile Include="$(AppSrc)Platform\RelayClient.cpp" />
     <ClCompile Include="$(AppSrc)Platform\Zip.cpp" />
     <ClCompile Include="$(AppSrc)Services\Resolver.cpp" />
     <ClCompile Include="$(AppSrc)Services\Store.cpp" />

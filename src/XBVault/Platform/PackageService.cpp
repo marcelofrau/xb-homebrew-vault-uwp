@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Platform/PackageService.h"
+#include "Core/PackageDiagnostics.h"
 #include "Platform/Log.h"
 #include "Platform/Paths.h"
 #include "Platform/Zip.h"
@@ -41,20 +42,7 @@ Result FromException(const hresult_error& e) {
 
 }  // namespace
 
-std::string HintFor(int32_t hr) {
-    switch (static_cast<uint32_t>(hr)) {
-        case 0x80070070: return "Not enough space on the console (ERROR_DISK_FULL)";
-        case 0x80073CF0: return "Package could not be opened (corrupt download or http:// URI)";
-        case 0x80073CF3: return "A dependency is missing or the wrong version (VCLibs / UI.Xaml / .NET)";
-        case 0x80073CFB: return "This exact version is already installed with different contents";
-        case 0x80073D02: return "The app is running; close it and try again";
-        case 0x800B0109:
-        case 0x800B010A: return "Package signature is not trusted";
-        case 0x80070005: return "Access denied (is the packageManagement capability present?)";
-        case 0x8004090A: return "Sign in with an Xbox profile in Dev Home to launch apps (0x8004090a)";
-        default: return {};
-    }
-}
+std::string HintFor(int32_t hr) { return core::DeploymentHint(hr); }
 
 std::vector<core::InstalledPackage> ListInstalled(std::string& error) {
     std::vector<core::InstalledPackage> out;
@@ -289,17 +277,51 @@ void RestartApp() {
 }
 
 Result Uninstall(const std::string& fullName) {
+    const std::wstring targetW = paths::ToWide(fullName);
     try {
         PackageManager pm;
-        DeploymentResult res = pm.RemovePackageAsync(paths::ToWide(fullName)).get();
+        XBV_LOG_INFO("RemovePackageAsync starting for '%s'", fullName.c_str());
+        DeploymentResult res = pm.RemovePackageAsync(targetW).get();
         Result r;
         r.hr = static_cast<int32_t>(res.ExtendedErrorCode());
         r.ok = r.hr >= 0;
-        if (!r.ok) r.error = paths::ToUtf8(res.ErrorText());
-        XBV_LOG_INFO("RemovePackageAsync %s -> 0x%08X", fullName.c_str(), static_cast<unsigned>(r.hr));
+        const std::string rawErr = paths::ToUtf8(res.ErrorText());
+        if (!r.ok) {
+            r.error = core::FormatUninstallFailure(r.hr, rawErr, false);
+            XBV_LOG_ERROR("RemovePackageAsync '%s' failed hr=0x%08X raw='%s'", fullName.c_str(),
+                          static_cast<unsigned>(r.hr), rawErr.c_str());
+            return r;
+        }
+        // Verify the package is actually gone for the active user (Device Portal installs can
+        // stay registered or fail silently under split DefaultAccount / UserMgr2 ownership).
+        bool stillPresent = false;
+        try {
+            for (const Package& p : pm.FindPackagesForUser(L"")) {
+                if (_wcsicmp(p.Id().FullName().c_str(), targetW.c_str()) == 0) {
+                    stillPresent = true;
+                    break;
+                }
+            }
+        } catch (const hresult_error& e) {
+            XBV_LOG_WARN("post-uninstall verify query failed 0x%08X", static_cast<unsigned>(e.code()));
+        }
+        if (stillPresent) {
+            r.ok = false;
+            r.error = core::FormatUninstallFailure(r.hr, rawErr, true);
+            XBV_LOG_WARN("RemovePackageAsync '%s' returned S_OK but package is STILL registered (Device Portal copy?)",
+                         fullName.c_str());
+        } else {
+            XBV_LOG_INFO("RemovePackageAsync '%s' succeeded (verified removed for active user)", fullName.c_str());
+        }
         return r;
     } catch (const hresult_error& e) {
-        return FromException(e);
+        Result r;
+        r.hr = static_cast<int32_t>(e.code());
+        const std::string rawErr = paths::ToUtf8(e.message());
+        r.error = core::FormatUninstallFailure(r.hr, rawErr, false);
+        XBV_LOG_ERROR("RemovePackageAsync '%s' threw 0x%08X raw='%s'", fullName.c_str(), static_cast<unsigned>(r.hr),
+                      rawErr.c_str());
+        return r;
     }
 }
 
@@ -432,7 +454,11 @@ Result Launch(const std::string& familyName) {
             Result ur = runOnUi([&] { return entry.LaunchForUserAsync(activeUser); }, "LaunchForUserAsync");
             if (ur.ok) return ur;
         }
-        return runOnUi([&] { return entry.LaunchAsync(); }, "LaunchAsync");
+        Result lr = runOnUi([&] { return entry.LaunchAsync(); }, "LaunchAsync");
+        if (!lr.ok && lr.hr == 0 && lr.error.find("returned false") != std::string::npos) {
+            lr.error = "Xbox could not launch this app from inside Vault — try launching it once from Dev Home";
+        }
+        return lr;
     } catch (const hresult_error& e) {
         Result r = FromException(e);
         XBV_LOG_ERROR("Launch(%s) failed at %s: 0x%08X (%s)", familyName.c_str(), step,

@@ -32,6 +32,8 @@ TEST_CASE("Version", "rejects invalid strings, empty pieces, and non-numeric tag
     CHECK_FALSE(Version::Parse("1.2.").has_value());
     CHECK_FALSE(Version::Parse("1.2.3-beta").has_value());
     CHECK_FALSE(Version::Parse("2025-10-22").has_value());
+    CHECK_FALSE(Version::Parse("1.2.3.4.5").has_value());
+    CHECK_FALSE(Version::Parse("1.2.3.4.").has_value());
 }
 
 TEST_CASE("Version", "compares lexicographically across all four parts") {

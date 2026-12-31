@@ -255,6 +255,8 @@ Resolved FromGitHub(const GitHubRef& ref, const std::set<std::string>& excludeUr
     r.main = *best;
     for (auto& dep : core::SelectDependencies(filtered))
         if (dep.url != r.main.url) r.dependencies.push_back(std::move(dep));
+    XBV_LOG_INFO("resolver: GitHub '%s' selected main='%s' (+%zu deps from %zu release assets)", label.c_str(),
+                 r.main.name.c_str(), r.dependencies.size(), assets.size());
     return r;
 }
 
@@ -404,26 +406,45 @@ Resolved ResolveUrl(const std::string& rawUrl) {
         std::string url = rawUrl;
         while (!url.empty() && isspace(static_cast<unsigned char>(url.front()))) url.erase(url.begin());
         while (!url.empty() && isspace(static_cast<unsigned char>(url.back()))) url.pop_back();
+        if (url.empty()) return Fail("URL is empty");
+        if (url.find("://") == std::string::npos) url = "https://" + url;
 
+        XBV_LOG_INFO("resolver: resolving URL '%s'", url.c_str());
         const std::string name = FileNameFromUrl(url);
         if (core::IsSupportedAssetExtension(name)) {  // direct link (incl. github.com/.../releases/download/...)
             Resolved r;
             r.ok = true;
             r.main = {Unescape(name), url, 0};
+            XBV_LOG_INFO("resolver: direct supported asset '%s'", r.main.name.c_str());
             return r;
         }
-        if (auto gh = ParseGitHubReleaseUrl(url)) return FromGitHub(*gh);
+        if (auto gh = ParseGitHubReleaseUrl(url)) {
+            XBV_LOG_INFO("resolver: matched GitHub repo/release %s/%s (tag='%s')", gh->owner.c_str(), gh->repo.c_str(),
+                         gh->tag.empty() ? "latest" : gh->tag.c_str());
+            return FromGitHub(*gh);
+        }
 
         const SplitUrl u = Split(url);
-        if (u.host.find("gofile.io") != std::string::npos) return FromGoFile(u);
-        if (u.host.find("drive.google.com") != std::string::npos) return FromGoogleDrive(u);
+        if (u.host.find("gofile.io") != std::string::npos) {
+            XBV_LOG_INFO("resolver: dispatching to GoFile resolver");
+            return FromGoFile(u);
+        }
+        if (u.host.find("drive.google.com") != std::string::npos) {
+            XBV_LOG_INFO("resolver: dispatching to Google Drive resolver");
+            return FromGoogleDrive(u);
+        }
         if (u.host.find("1drv.ms") != std::string::npos || u.host.find("onedrive.live.com") != std::string::npos ||
-            u.host.find("sharepoint.com") != std::string::npos)
+            u.host.find("sharepoint.com") != std::string::npos) {
+            XBV_LOG_INFO("resolver: dispatching to OneDrive resolver");
             return FromOneDrive(url);
+        }
+        XBV_LOG_INFO("resolver: dispatching to generic HTTP/HTML resolver (host='%s')", u.host.c_str());
         return FromGeneric(url);
     } catch (const std::exception& e) {
+        XBV_LOG_ERROR("resolver: exception for '%s': %s", rawUrl.c_str(), e.what());
         return Fail(std::string("could not resolve ") + rawUrl + ": " + e.what());
     } catch (...) {
+        XBV_LOG_ERROR("resolver: unknown exception for '%s'", rawUrl.c_str());
         return Fail("could not resolve " + rawUrl);
     }
 }

@@ -27,7 +27,8 @@ enum class S {
     UpdateAvailSingular, UpdateAvailPlural, PackagesFoundSingular, PackagesFoundPlural,
     SelfCheck, SelfChecking, SelfUpToDate, SelfAvailable, SelfInstalling, SelfReady, SelfFailed, SelfUpdateNow, RestartNow,
     SelfCheckShort, SelfUpToDateShort,
-    UsbTitle, UsbScanning, UsbNone, Rescan, UrlTitle, KbShift, KbCursor, KbDone, KbCancel, KbBackspace, KbClear,
+    UsbTitle, UsbScanning, UsbScanningSub, UsbNone, UsbEmptyTitle, UsbEmptyDropHint, UsbNoDriveTitle, UsbNoDriveHint,
+    Rescan, UrlTitle, UrlSupportedTitle, UrlSupportedDesc, KbShift, KbCursor, KbDone, KbCancel, KbBackspace, KbClear,
     SearchTitle, ClearSearch, SearchPlaceholder, NoSearchMatches, FilterPrefix, MatchesSingular, MatchesPlural,
     ConfirmUninstall, Yes, No, Version, Released, FirstRelease, Source, Compatibility, Contributors,
     QrOpenEdge, QrScanHint, Repository, Overview, PackageInfo, LinksSupport, Requirements,
@@ -43,12 +44,24 @@ enum class S {
     SetLanguage, SetLanguageDesc, SetAnimBg, SetAnimBgDesc, SetRotate, SetRotateDesc, SetShowExp, SetShowExpDesc,
     SetInstallUrl, SetInstallUrlDesc, SetInstallFile, SetInstallFileDesc, SetUpdateAllDesc,
     SetSelfDesc, SetRefresh, SetRefreshDesc, SetClearCache, SetClearCacheDesc, SetClearImgCache, SetClearImgCacheDesc,
-    SetResetDefaults, SetResetDefaultsDesc,
-    OptOn, OptOff, OptAnimated, OptStatic, OptKeyboard, OptScanDrives, OptAllUpToDate, OptTempFiles, OptDefaults,
+    SetResetDefaults, SetResetDefaultsDesc, SetRestart, SetRestartDesc,
+    OptOn, OptOff, OptAnimated, OptStatic, OptKeyboard, OptScanDrives, OptAllUpToDate, OptTempFiles, OptDefaults, OptRestart,
     OptReady, OptCached, OptApps, OptFound, ComingSoon,
     AboutSummary, AboutCatalogPoweredBy, AboutStatCatalog, AboutStatCatalogSub, AboutStatInstalled, AboutStatInstalledSub,
     AboutStatUpdates, AboutStatUpdatesSub, AboutStatThisApp, AboutCredits, AboutCreatorRole, AboutSpecialThanks,
     AboutPortersDevs, AboutCatalogLibs, AboutDisclaimer,
+    ToastInstalled, ToastUninstalled, ToastSettingsReset, ToastStagingCleared, ToastImagesCleared,
+    JobCheckingAssets, JobCopyingStaging,
+    DiagDiskFull, DiagOpenFailed, DiagNotRegistered, DiagMissingDep, DiagRegFailed, DiagInstallFailed,
+    DiagRemoveFailed, DiagAlreadyExists, DiagPrereqFailed, DiagInUse, DiagDowngrade, DiagServiceUnavailable,
+    DiagUntrustedSig, DiagAccessDenied, DiagSignInRequired, DiagSplitReg, DiagSelfUpdate,
+    DiagUninstallStuck, DiagLaunchRefused, DiagLaunchFailedPrefix, DiagUninstallFailedPrefix,
+    RelayConnectedBadge, RelayOfflineBadge, RelayToastConnected, RelayToastDisconnected,
+    RelayRequiredTitle, RelayRequiredMsg, RelayGuideTitle, RelayScanBtn, RelayScanDesc,
+    RelayGuideBtn, RelayGuideDesc, RelayStatusRow, RelayStatusDesc, RelayBannerHint, HintRelayGuide,
+    OptScanning, OptConnected, OptOffline, OptGuideQr,
+    ReinstallClean, ConfirmReinstallClean, JobRemovingExisting, DiagConflictReinstallHint, DiagDowngradeReinstallHint,
+    PcOnlyMessage, PcOnlyBadge, OpenProject,
     Count
 };
 
@@ -70,6 +83,9 @@ const std::vector<LanguageInfo>& AvailableLanguages();
 
 // O(1) lookup for the active language (missing keys fall back to English).
 const char* T(S key);
+
+// Localized deployment/uninstall error formatter for Xbox Dev Mode HRESULTs.
+std::string LocalizeDeploymentHr(int32_t hr, const std::string& rawFallback);
 
 // UTF-8-aware uppercase conversion for ASCII + Latin-1 Supplement (PT/ES/FR/DE accents).
 std::string ToUpperUtf8(std::string_view utf8);

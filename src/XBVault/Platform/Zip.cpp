@@ -60,7 +60,18 @@ Extracted ExtractPackages(const std::wstring& zipPath, const std::wstring& destD
         if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory) continue;
         const std::string name = st.m_filename;
         if (!IsWantedEntry(name)) continue;
-        wanted.push_back({i, name, BaseName(name), static_cast<uint64_t>(st.m_uncomp_size)});
+        const std::string base = BaseName(name);
+        const std::wstring wideBase = paths::ToWide(base);
+        const bool duplicate = std::any_of(wanted.begin(), wanted.end(), [&](const Wanted& existing) {
+            return _wcsicmp(paths::ToWide(existing.base).c_str(), wideBase.c_str()) == 0;
+        });
+        if (duplicate) {
+            out.error = "duplicate package filename: " + base;
+            mz_zip_reader_end(&zip);
+            fclose(in);
+            return out;
+        }
+        wanted.push_back({i, name, base, static_cast<uint64_t>(st.m_uncomp_size)});
         totalBytes += static_cast<uint64_t>(st.m_uncomp_size);
     }
 

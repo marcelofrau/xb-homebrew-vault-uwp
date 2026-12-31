@@ -34,6 +34,9 @@ struct Scene {
     int settle = 100;                    // frames to let animations finish (mid-animation shots use fewer)
     const char* lang = "en";
     bool showUninstalling = false;       // marks the first installed package as actively uninstalling
+    int usbMode = 0;                     // 0=normal list, 1=empty folder, 2=scanning
+    bool relayOffline = false;           // simulate Companion Relay offline
+    bool pcOnly = false;                 // show PC-only catalog messaging
 };
 
 bool ReadText(const std::wstring& path, std::string& out) {
@@ -97,6 +100,13 @@ svc::StoreSnapshot MakeSnapshot(const core::Catalog& cat) {
     s.catalog = cat;
     s.catalogStatus = svc::CatalogStatus::Ready;
     s.stagingFreeBytes = 184ull << 30;
+    s.relay.connected = true;
+    s.relay.relayUrl = "http://10.0.0.42:8766";
+    s.relay.token = "preview-token";
+    s.relay.hostName = "Marcelo-PC";
+    s.relay.platform = "desktop";
+    s.relay.version = "3.0.0";
+    s.relay.source = "push";
 
     int emus = 0;
     for (const auto& it : cat.items) {
@@ -154,7 +164,8 @@ svc::StoreSnapshot MakeSnapshot(const core::Catalog& cat) {
     job(1, "GZDoom", svc::JobStage::Cancelled, 0.0, 0.14, false, 0, 0, 0, "Cancelled");
     job(2, "ScummVM", svc::JobStage::Done, 1.0, 1.0, true, 0, 0, 0, "Installed");
     job(3, "Celeste Classic", svc::JobStage::Failed, 0.0, 0.0, false, 0, 0, 0,
-        "Not enough space on the console (ERROR_DISK_FULL)");
+        "Already installed with a different package or publisher — press A to uninstall and reinstall cleanly. [0x80073CFB]");
+    s.jobs.back().conflictPackageFullName = "CelesteClassic_1.0.2.0_x64__preview0000";
     job(4, "Ymir", svc::JobStage::Installing, 0.62, 0.89, true, 0, 0, 0, "Ymir_0.4.4.1440_x64.msix");
     job(5, "PPSSPP", svc::JobStage::Extracting, 0.64, 0.66, true, 48ull << 20, 75ull << 20, 0,
         "PPSSPP_2.0.2_x64.msix");
@@ -171,10 +182,11 @@ svc::StoreSnapshot MakeSnapshot(const core::Catalog& cat) {
     auto file = [&](const wchar_t* path, const char* name, const char* where, uint64_t mb) {
         s.localPackages.push_back({path, name, where, mb << 20});
     };
-    file(L"E:\\Homebrew\\Ymir_0.4.4.1440_x64.msix", "Ymir_0.4.4.1440_x64.msix", "E:\\Homebrew", 38);
-    file(L"E:\\Homebrew\\RetroArch-UWP_1.22.2_x64.zip", "RetroArch-UWP_1.22.2_x64.zip", "E:\\Homebrew", 412);
-    file(L"D:\\DevelopmentFiles\\gopher64_1.2.6.925_x64.msixbundle", "gopher64_1.2.6.925_x64.msixbundle",
-         "D:\\DevelopmentFiles", 61);
+    file(L"E:\\xb-vault\\install\\Ymir_0.4.4.1440_x64.msix", "Ymir_0.4.4.1440_x64.msix", "E:\\xb-vault\\install", 38);
+    file(L"E:\\xb-vault\\install\\RetroArch-UWP_1.22.2_x64.zip", "RetroArch-UWP_1.22.2_x64.zip",
+         "E:\\xb-vault\\install", 412);
+    file(L"E:\\xb-vault\\install\\gopher64_1.2.6.925_x64.msixbundle", "gopher64_1.2.6.925_x64.msixbundle",
+         "E:\\xb-vault\\install", 61);
     return s;
 }
 
@@ -266,8 +278,8 @@ int wmain(int argc, wchar_t** argv) {
         {"06-downloads.png", {A::NextBlade, A::NextBlade}},
         {"07-settings.png", {A::NextBlade, A::NextBlade, A::NextBlade}},
         {"08-about.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::NextBlade}},
-        {"09-install-url.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Accept, A::Right, A::Right, A::Down}},
-        {"10-install-usb.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Down, A::Accept, A::Down}},
+        {"09-install-url.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Down, A::Down, A::Accept, A::Right, A::Right, A::Down}},
+        {"10-install-usb.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Down, A::Down, A::Down, A::Accept, A::Down}},
         {"11-installed-details.png", {A::NextBlade, A::Right, A::Menu}},
         {"12-installed-confirm-uninstall.png", {A::NextBlade, A::Search}},
         {"13-blade-slide-midway.png", {A::NextBlade}, 9},
@@ -289,6 +301,15 @@ int wmain(int argc, wchar_t** argv) {
         {"25-browse-de.png", {}, 100, "de"},
         {"26-boot-intro-midway.png", {}, 24, "en"},
         {"27-details-uninstalling.png", {A::NextBlade, A::Menu}, 100, "pt-BR", true},
+        {"28-install-usb-empty.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Down, A::Down, A::Down, A::Accept}, 100, "pt-BR", false, 1},
+        {"29-install-usb-scanning.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Down, A::Down, A::Down, A::Accept}, 100, "pt-BR", false, 2},
+        {"30-settings-install-relay.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept}, 100, "pt-BR", false, 0, false},
+        {"31-details-relay-offline.png", details, 100, "pt-BR", false, 0, true},
+        {"32-relay-guide-qr.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Down, A::Accept}, 100, "pt-BR", false, 0, true},
+        // Downloads: jobs shown newest-first (Azahar[0], PPSSPP[1], Ymir[2], Celeste Classic[3]) -> Down x3 selects failed conflict card, A arms confirm!
+        {"33-downloads-clean-reinstall.png", {A::NextBlade, A::NextBlade, A::Down, A::Down, A::Down, A::Accept}, 40, "pt-BR", false, 0, false},
+        {"34-details-pc-only.png", details, 100, "pt-BR", false, 0, true, true},
+        {"35-pc-project-qr.png", [&] { auto s = details; s.push_back(A::Accept); return s; }(), 100, "pt-BR", false, 0, true, true},
     };
 
     // Warm the image cache once (all art the scenes can show).
@@ -327,8 +348,22 @@ int wmain(int argc, wchar_t** argv) {
     const auto baseSnap = *store.Snapshot();
     for (const Scene& sc : scenes) {
         svc::StoreSnapshot snapCopy = baseSnap;
+        if (sc.pcOnly)
+            for (auto& item : snapCopy.catalog.items) item.compatibility = "Desktop";
         if (sc.showUninstalling && !snapCopy.installed.empty())
             snapCopy.uninstallingPackages.insert(snapCopy.installed[0].fullName);
+        if (sc.usbMode == 1) {
+            snapCopy.localPackages.clear();
+            snapCopy.scanningLocal = false;
+            snapCopy.scannedLocal = true;
+        } else if (sc.usbMode == 2) {
+            snapCopy.localPackages.clear();
+            snapCopy.scanningLocal = true;
+            snapCopy.scannedLocal = false;
+        }
+        if (sc.relayOffline) {
+            snapCopy.relay = core::RelayInfo{};
+        }
         store.InjectSnapshotForPreview(std::move(snapCopy));
         ui::SetLanguage(sc.lang ? sc.lang : "en");
         ui::Shell shell;

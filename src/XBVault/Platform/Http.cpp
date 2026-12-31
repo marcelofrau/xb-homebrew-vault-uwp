@@ -63,19 +63,31 @@ bool IsTextual(const std::string& contentType) {
 
 Response GetString(const std::string& url, const Headers& headers, const std::string& userAgent, bool textOnly) {
     Response out;
+    const auto t0 = std::chrono::steady_clock::now();
+    XBV_LOG_DEBUG("http: GET %s (textOnly=%d)", url.c_str(), textOnly ? 1 : 0);
     try {
         HttpClient client = MakeClient(userAgent);
         HttpResponseMessage resp =
             textOnly ? client.SendRequestAsync(MakeRequest(url, headers), HttpCompletionOption::ResponseHeadersRead).get()
                      : client.SendRequestAsync(MakeRequest(url, headers)).get();
         FillMeta(resp, out);
-        if (textOnly && !IsTextual(out.contentType)) return out;
+        if (textOnly && !IsTextual(out.contentType)) {
+            const auto ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+            XBV_LOG_DEBUG("http: GET %s -> %u (%s, non-text headers only, %lld ms)", url.c_str(), out.status,
+                          out.contentType.c_str(), static_cast<long long>(ms));
+            return out;
+        }
         IBuffer buf = resp.Content().ReadAsBufferAsync().get();
         out.body.assign(reinterpret_cast<const char*>(buf.data()), buf.Length());
+        const auto ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        XBV_LOG_DEBUG("http: GET %s -> %u (%zu bytes, %lld ms)", url.c_str(), out.status, out.body.size(),
+                      static_cast<long long>(ms));
     } catch (const hresult_error& e) {
         out.ok = false;
         out.error = paths::ToUtf8(e.message()) + " (0x" + log::Format("%08X", static_cast<unsigned>(e.code())) + ")";
-        XBV_LOG_WARN("GET %s failed: %s", url.c_str(), out.error.c_str());
+        XBV_LOG_WARN("http: GET %s failed: %s", url.c_str(), out.error.c_str());
     }
     return out;
 }
@@ -84,26 +96,32 @@ Response DownloadToFile(const std::string& url, const std::wstring& path, const 
                         const Headers& headers, const std::string& userAgent) {
     Response out;
     FILE* f = nullptr;
+    const auto t0 = std::chrono::steady_clock::now();
+    uint64_t done = 0;
+    uint64_t total = 0;
+    XBV_LOG_INFO("http: downloading %s -> %s", url.c_str(), paths::ToUtf8(path).c_str());
     try {
         HttpClient client = MakeClient(userAgent);
         HttpResponseMessage resp =
             client.SendRequestAsync(MakeRequest(url, headers), HttpCompletionOption::ResponseHeadersRead).get();
         FillMeta(resp, out);
-        if (!out.ok) return out;
+        if (!out.ok) {
+            XBV_LOG_WARN("http: download %s returned HTTP %u", url.c_str(), out.status);
+            return out;
+        }
 
-        uint64_t total = 0;
         if (auto len = resp.Content().Headers().ContentLength()) total = len.Value();
 
         if (_wfopen_s(&f, path.c_str(), L"wb") != 0 || !f) {
             out.ok = false;
             out.error = "cannot create " + paths::ToUtf8(path);
+            XBV_LOG_ERROR("http: %s", out.error.c_str());
             return out;
         }
 
         IInputStream stream = resp.Content().ReadAsInputStreamAsync().get();
         constexpr uint32_t kChunk = 1u << 20;  // 1 MiB
         Buffer buffer(kChunk);
-        uint64_t done = 0;
         for (;;) {
             IBuffer got = stream.ReadAsync(buffer, kChunk, InputStreamOptions::Partial).get();
             const uint32_t n = got.Length();
@@ -111,22 +129,33 @@ Response DownloadToFile(const std::string& url, const std::wstring& path, const 
             if (fwrite(got.data(), 1, n, f) != n) {
                 out.ok = false;
                 out.error = "write failed (disk full?)";
+                XBV_LOG_ERROR("http: write failed for %s after %llu bytes", paths::ToUtf8(path).c_str(),
+                              static_cast<unsigned long long>(done));
                 break;
             }
             done += n;
             if (progress && !progress(done, total)) {
                 out.ok = false;
                 out.error = "cancelled";
+                XBV_LOG_INFO("http: download cancelled for %s at %llu/%llu bytes", url.c_str(),
+                             static_cast<unsigned long long>(done), static_cast<unsigned long long>(total));
                 break;
             }
         }
     } catch (const hresult_error& e) {
         out.ok = false;
         out.error = paths::ToUtf8(e.message()) + " (0x" + log::Format("%08X", static_cast<unsigned>(e.code())) + ")";
-        XBV_LOG_WARN("download %s failed: %s", url.c_str(), out.error.c_str());
+        XBV_LOG_WARN("http: download %s failed: %s", url.c_str(), out.error.c_str());
     }
     if (f) fclose(f);
-    if (!out.ok) DeleteFileW(path.c_str());
+    if (!out.ok) {
+        DeleteFileW(path.c_str());
+    } else {
+        const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const double mbps = sec > 0.001 ? (static_cast<double>(done) / (1024.0 * 1024.0)) / sec : 0.0;
+        XBV_LOG_INFO("http: downloaded %s (%llu bytes in %.2f s, %.2f MB/s)", paths::ToUtf8(path).c_str(),
+                     static_cast<unsigned long long>(done), sec, mbps);
+    }
     return out;
 }
 

@@ -31,8 +31,12 @@ const regex& Dependency() {
 }
 const regex& NonXboxOs() {
     static const regex r(
-        R"((?:^|[._\-])(linux|macos|osx|darwin|android|ios|flatpak|appimage|freebsd|switch|vita|ps4|ps5|wiiu|3ds|steamdeck|ubuntu|debian|fedora)(?:$|[._\-]))",
+        R"((?:^|[._\-])(linux|macos|osx|darwin|android|ios|flatpak|appimage|freebsd|switch|vita|ps4|ps5|wiiu|steamdeck|ubuntu|debian|fedora)(?:$|[._\-]))",
         kFlags);
+    return r;
+}
+const regex& Nintendo3ds() {
+    static const regex r(R"((?:^|[._\-])3ds(?:$|[._\-]))", kFlags);
     return r;
 }
 const regex& NonPackageZipContent() {
@@ -100,6 +104,8 @@ int ScoreAsset(std::string_view fileName, bool hasStandaloneDep) {
 
     if (IsDependencyName(fileName)) score -= 150;
     if (Search(NonXboxOs(), fileName)) score -= 200;
+    // "3ds" may describe the emulated system rather than the target platform.
+    if (!isXboxOrUwp && Search(Nintendo3ds(), fileName)) score -= 200;
     if (Search(NonPackageZipContent(), fileName)) score -= 100;
     if (Search(NonX64Arch(), fileName) && !x64) score -= 40;
     return score;
