@@ -53,9 +53,7 @@ See [ADR 0002](docs/decisions/0002-scope.md).
    and commit in `third_party/README.md` when you update it.
 8. **Commit or push only when the maintainer asks.** Until CI exists (M5) work
    lands on `main`; after that use `feat/`, `fix/`, `chore/`, `docs/` branches.
-   Commit messages explain *why*. The remote must use the SSH alias
-   `git@github-personal:marcelofrau/xb-homebrew-vault-uwp.git`, never
-   `github.com`, so it doesn't clash with the maintainer's corporate GitHub key.
+   Commit messages explain *why*.
 
 ## UI rules (maintainer)
 

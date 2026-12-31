@@ -1,28 +1,44 @@
 <#
 .SYNOPSIS
-    Builds XBVault (x64 UWP) with MSBuild + v145, optionally bumps the 4th
-    version component, packages a signed .msix and audits the imports.
+    Builds XBVault (x64 UWP) with MSBuild (VS 2026 v145 or VS 2022 v143),
+    auto-increments the 4th version component on local builds, signs the .msix,
+    audits imports, and prunes old packages (keeping the last 3 generated builds).
 .PARAMETER Configuration
     Debug or Release (default Release).
+.PARAMETER PackageVersion
+    Explicit four-part UWP version (X.Y.Z.R, R in 0..65535) for CI or release builds.
+    Implies -NoBump and does not mutate version.txt or build_number.txt.
 .PARAMETER Bump
-    Increment src\XBVault\build_number.txt first. Do this for every build you
-    hand to a console, and always after changing capabilities (Xbox refreshes
-    the AppContainer firewall rules only on a new version).
+    Force incrementing src\XBVault\build_number.txt even with -NoPackage.
+    (Local builds already auto-increment unless -NoBump or -PackageVersion is specified.)
+.PARAMETER NoBump
+    Keep the current build number instead of auto-incrementing.
 .PARAMETER NoPackage
     Compile and link only (fast inner loop, no .msix).
+.PARAMETER KeepPackages
+    Maximum number of newest package versions to retain in out\AppPackages (default 3).
 .PARAMETER Preview
     Also build tools\ui-preview and render the UI screenshots to out\preview\.
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
+    [string]$PackageVersion = '',
     [switch]$Bump,
+    [switch]$NoBump,
     [switch]$NoPackage,
+    [int]$KeepPackages = 3,
     [switch]$Preview
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+if ($PackageVersion) {
+    if ($PackageVersion -notmatch '^\d+\.\d+\.\d+\.(\d+)$' -or [int]$Matches[1] -gt 65535) {
+        throw "Invalid -PackageVersion '$PackageVersion' (expected X.Y.Z.R with R in 0..65535)."
+    }
+}
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $proj = Join-Path $root 'src\XBVault\XBVault.vcxproj'
@@ -37,16 +53,36 @@ $vs = & $vswhere -all -products * -requires Microsoft.VisualStudio.Component.VC.
     ConvertFrom-Json | Sort-Object { [version]$_.installationVersion } -Descending | Select-Object -First 1
 if (-not $vs) { throw 'No Visual Studio / Build Tools with MSVC x64 found.' }
 $msbuild = Join-Path $vs.installationPath 'MSBuild\Current\Bin\amd64\MSBuild.exe'
-Write-Host "MSBuild: $msbuild ($($vs.displayName) $($vs.installationVersion))"
+$vsMajor = ([version]$vs.installationVersion).Major
+$toolset = if ($vsMajor -ge 18) { 'v145' } elseif ($vsMajor -eq 17) { 'v143' } else { throw "Unsupported Visual Studio major version: $vsMajor" }
+
+$sdkVersion = '10.0.26100.0'
+$sdkIncludeRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
+if ((Test-Path $sdkIncludeRoot) -and -not (Test-Path (Join-Path $sdkIncludeRoot $sdkVersion))) {
+    $foundSdk = Get-ChildItem $sdkIncludeRoot -Directory |
+        Where-Object { $_.Name -match '^10\.0\.\d+\.0$' } |
+        Sort-Object { [version]$_.Name } -Descending |
+        Select-Object -First 1
+    if ($foundSdk) { $sdkVersion = $foundSdk.Name }
+}
+
+Write-Host "MSBuild: $msbuild ($($vs.displayName) $($vs.installationVersion), toolset $toolset, SDK $sdkVersion)"
 
 $old = [int]((Get-Content -Raw $buildNum).Trim())
-if ($Bump) { Set-Content -LiteralPath $buildNum -Value ($old + 1) -NoNewline }
+# XBVault.vcxproj (target XbvAutoBumpBuildNumber) auto-increments build_number.txt on
+# every real build (both Visual Studio and CLI) unless /p:XbvAutoBump=false is passed.
+$autoBump = if ($PackageVersion) { $false } elseif ($Bump) { $true } elseif ($NoBump -or $env:GITHUB_ACTIONS) { $false } else { $true }
 
 try {
     $env:VisualStudioVersion = $null  # avoid VS2022/VS2026 shell mismatch
     $msArgs = @($proj, '/t:Build', "/p:Configuration=$Configuration", '/p:Platform=x64',
+              "/p:PlatformToolset=$toolset",
+              "/p:WindowsTargetPlatformVersion=$sdkVersion",
               "/p:GenerateAppxPackageOnBuild=$(if ($NoPackage) { 'false' } else { 'true' })",
+              "/p:XbvAutoBump=$(if ($autoBump) { 'true' } else { 'false' })",
               '/m', '/nologo', '/verbosity:minimal')
+    if ($PackageVersion) { $msArgs += "/p:XbvVersion=$PackageVersion" }
+
     & $msbuild @msArgs
     if ($LASTEXITCODE -ne 0) { throw "MSBuild failed ($LASTEXITCODE)" }
 
@@ -60,11 +96,14 @@ try {
     $bad = @($mods | Where-Object { $_ -in $blocked -or ($Configuration -eq 'Release' -and $_ -match '140d\.dll$|ucrtbased\.dll$') })
     if ($bad.Count -gt 0) { throw "Import audit FAILED: $($bad -join ', ')" }
 
-    $ver = "$((Get-Content -Raw (Join-Path $root 'version.txt')).Trim()).$((Get-Content -Raw $buildNum).Trim())"
+    $ver = if ($PackageVersion) { $PackageVersion } else { "$((Get-Content -Raw (Join-Path $root 'version.txt')).Trim()).$((Get-Content -Raw $buildNum).Trim())" }
+    if (-not $NoPackage) {
+        & (Join-Path $PSScriptRoot 'prune-packages.ps1') -Keep $KeepPackages -CurrentVersion $ver
+    }
     Write-Host "OK: XBVault $ver ($Configuration)" -ForegroundColor Green
     if (-not $NoPackage) { Get-ChildItem (Join-Path $root 'out\AppPackages') -Recurse -Filter '*.msix' | Sort-Object LastWriteTime | Select-Object -Last 1 | ForEach-Object { Write-Host "package: $($_.FullName)" } }
 } catch {
-    if ($Bump) { Set-Content -LiteralPath $buildNum -Value $old -NoNewline }
+    if ($autoBump) { Set-Content -LiteralPath $buildNum -Value $old -NoNewline }
     throw
 }
 

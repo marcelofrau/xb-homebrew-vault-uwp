@@ -33,14 +33,12 @@ sequenceDiagram
 
 ## Publishing a release
 
-1. Bump `version.txt` (major.minor.patch) and commit.
-2. `git tag v0.2.0 && git push origin v0.2.0`.
-3. `.github/workflows/release.yml` builds on `windows-2025`, sets the 4th version
-   part to the run number, signs with an ephemeral `CN=XBHomebrewVault Dev` cert,
-   runs `scripts/package-release.ps1` and attaches
-   `XBHomebrewVault-UWP_<a.b.c.d>_x64.zip` to the GitHub release.
+1. Update `version.txt` (major.minor.patch) and `src/XBVault/build_number.txt` (4th part), then commit.
+2. Choose one of three release flows in `.github/workflows/release.yml` (runs on `windows-2025`):
+   - **Pre-release (manual):** run the **UWP (Xbox)** workflow via `workflow_dispatch` with `release=true` and `prerelease=true`, or push a pre-release tag such as `v0.9.0-pre.1`.
+   - **Stable release (draft first):** push a tag such as `v0.9.0.18` (or `v0.9.0`). CI validates manifest/locales/assets, builds and audits the Release MSIX, verifies `UiPreview`, packages `XBHomebrewVault-UWP_<a.b.c.d>_x64.zip` + `_symbols.zip`, and creates a **draft** GitHub release. Publish the draft after validating the build on Xbox to trigger in-app self-update.
 
-The publisher subject must never change, otherwise the package family name
+The publisher subject (`CN=XBHomebrewVault Dev`) must never change, otherwise the package family name
 changes and the update would install side by side.
 
 ## Verify on a console (M1)
