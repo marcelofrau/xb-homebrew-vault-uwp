@@ -190,6 +190,7 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
     if (!m_animInit) {
         m_bladeTween.Snap(static_cast<float>(m_blade));
         m_palFrom = m_palTo = m_pal = palOf(m_blade);
+        m_introStart = time;
         m_animInit = true;
     }
     if (m_bladeTween.to != static_cast<float>(m_blade)) {
@@ -231,7 +232,12 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
         }
     }
 
+    constexpr float kIntroDuration = 1.15f;
+    const float introElapsed = m_introStart >= 0.0 ? static_cast<float>(time - m_introStart) : kIntroDuration;
+    const bool inIntro = introElapsed >= 0.0f && introElapsed < kIntroDuration;
+
     DrawBackground(c.dl, c.time);
+    const int bladesStart = c.dl->VtxBuffer.Size;
     Rect content{};
     DrawBlades(c.dl, content, c.snap->settings.animatedBg);
     c.area = content;
@@ -275,6 +281,12 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
         const float e = m_pageTween.Progress(time);
         anim::Transform(c.dl, contentStart, ImVec2((1.0f - e) * 48.0f * m_pageDir, 0.0f), e);
     }
+    if (inIntro) {
+        const float bodyT = (std::clamp)((introElapsed - 0.24f) / 0.62f, 0.0f, 1.0f);
+        const float bodyE = anim::EaseOut(bodyT);
+        anim::Transform(c.dl, bladesStart, ImVec2(0.0f, (1.0f - bodyE) * 26.0f), bodyE, 0.972f + 0.028f * bodyE,
+                        ImVec2(th::kWidth * 0.5f, th::kHeight * 0.5f));
+    }
     if (m_blade != m_lastBlade) {  // a view jumped to another blade (e.g. Install -> Downloads)
         m_detailsItem = -1;
         m_keyboard.Close();
@@ -286,15 +298,36 @@ void Shell::Frame(const input::Actions& in, double time, bool gamepadConnected) 
     // both dark bar seams so the blades read as sliding *inside* the frame.
     {
         const float top = th::kTopBarH, bottom = th::kHeight - th::kBottomBarH, h = 20.0f;
-        c.dl->AddRectFilledMultiColor(ImVec2(0, top), ImVec2(th::kWidth, top + h), IM_COL32(0, 0, 0, 165), IM_COL32(0, 0, 0, 165),
-                                      IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
+        const float seamA = inIntro ? anim::EaseOut((std::clamp)((introElapsed - 0.28f) / 0.45f, 0.0f, 1.0f)) : 1.0f;
+        c.dl->AddRectFilledMultiColor(ImVec2(0, top), ImVec2(th::kWidth, top + h),
+                                      IM_COL32(0, 0, 0, static_cast<int>(165 * seamA)),
+                                      IM_COL32(0, 0, 0, static_cast<int>(165 * seamA)), IM_COL32(0, 0, 0, 0),
+                                      IM_COL32(0, 0, 0, 0));
         c.dl->AddRectFilledMultiColor(ImVec2(0, bottom - h), ImVec2(th::kWidth, bottom + 1.0f), IM_COL32(0, 0, 0, 0),
-                                      IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 185), IM_COL32(0, 0, 0, 185));
+                                      IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, static_cast<int>(185 * seamA)),
+                                      IM_COL32(0, 0, 0, static_cast<int>(185 * seamA)));
     }
 
-    DrawHeader(c, gamepadConnected);
+    {
+        const int hdrStart = c.dl->VtxBuffer.Size;
+        DrawHeader(c, gamepadConnected, /*hideLogo=*/inIntro && introElapsed < 0.72f);
+        if (inIntro) {
+            const float hdrT = (std::clamp)((introElapsed - 0.20f) / 0.48f, 0.0f, 1.0f);
+            const float hdrE = anim::EaseBlade(hdrT);
+            anim::Transform(c.dl, hdrStart, ImVec2(0.0f, -(1.0f - hdrE) * 48.0f), hdrE);
+        }
+    }
     DrawQrOverlay(c);
-    DrawHints(c);
+    {
+        const int botStart = c.dl->VtxBuffer.Size;
+        DrawHints(c);
+        if (inIntro) {
+            const float botT = (std::clamp)((introElapsed - 0.28f) / 0.48f, 0.0f, 1.0f);
+            const float botE = anim::EaseBlade(botT);
+            anim::Transform(c.dl, botStart, ImVec2(0.0f, (1.0f - botE) * 44.0f), botE);
+        }
+    }
+    if (inIntro) DrawIntroOverlay(c, introElapsed);
     DrawToast(c);
 }
 
@@ -385,7 +418,7 @@ void Shell::DrawBlades(ImDrawList* dl, Rect& content, bool animatedBg) {
                          th::kHeight - th::kBottomBarH - 22.0f);
 }
 
-void Shell::DrawHeader(Ctx& c, bool gamepadConnected) {
+void Shell::DrawHeader(Ctx& c, bool gamepadConnected, bool hideLogo) {
     (void)gamepadConnected;
     // Fixed full-width title bar styled after the app's brand art (dark forest-green
     // backdrop, lime "XB HOMEBREW" over crisp white "VAULT", high-contrast light
@@ -398,7 +431,7 @@ void Shell::DrawHeader(Ctx& c, bool gamepadConnected) {
     const ImU32 verCol = IM_COL32(0x9E, 0xD8, 0x6C, 255);
     const float y = 20.0f;
 
-    DrawLogo(dl, ImVec2(th::kSafeX + 30.0f, y + 32.0f), 64.0f, c.time);
+    if (!hideLogo) DrawLogo(dl, ImVec2(th::kSafeX + 30.0f, y + 32.0f), 64.0f, c.time);
     float x = th::kSafeX + 76.0f;
     const float wTop = draw::TrackedText(dl, m_f.displayBold, 18.0f, ImVec2(x + 2.0f, y + 2.0f), lime, "XB HOMEBREW", 3.0f);
     const float wBig = draw::TrackedText(dl, m_f.displayBold, 40.0f, ImVec2(x, y + 20.0f), fg, "VAULT", 5.0f);
@@ -431,8 +464,8 @@ void Shell::DrawHeader(Ctx& c, bool gamepadConnected) {
             const float ph = th::kFontSmall + 14.0f;
             dl->AddRectFilled(ImVec2(px, py), ImVec2(px + pw, py + ph), IM_COL32(0x14, 0x36, 0x16, 235), ph * 0.5f);
             dl->AddRect(ImVec2(px, py), ImVec2(px + pw, py + ph), IM_COL32(0x98, 0xE0, 0x34, a), ph * 0.5f, 1.5f);
-            dl->AddText(m_f.displayBold, th::kFontSmall, ImVec2(px + 14.0f, py + 7.0f), IM_COL32(0xE0, 0xFB, 0xA8, 255),
-                        text.c_str());
+            draw::CenteredText(dl, m_f.displayBold, th::kFontSmall, ImVec2(px + pw * 0.5f, py + ph * 0.5f),
+                               IM_COL32(0xE0, 0xFB, 0xA8, 255), text.c_str());
         }
     }
 
@@ -507,6 +540,81 @@ void Shell::DrawHints(Ctx& c) {
     for (int i = 0; i < BladeCount; ++i)
         dl->AddCircle(ImVec2(dx0 + step * (i + 0.5f), y + gh * 0.5f), 6.0f, dim, 0, 2.0f);
     dl->AddCircleFilled(ImVec2(dx0 + step * (pos + 0.5f), y + gh * 0.5f), 7.5f, m_pal.color);
+}
+
+void Shell::DrawIntroOverlay(Ctx& c, float elapsed) {
+    ImDrawList* dl = c.dl;
+    const ImVec2 splashCenter(th::kWidth * 0.5f, th::kHeight * 0.44f);
+    const ImVec2 destCenter(th::kSafeX + 30.0f, 52.0f);  // exact resting center in DrawHeader
+
+    // 1) Seamless splash backdrop veil (#162916 matching Package.appxmanifest SplashScreen)
+    //    dissolving smoothly between 0.12s and 0.56s to reveal the assembling blade shell.
+    const float veilFade = 1.0f - anim::EaseOut((std::clamp)((elapsed - 0.12f) / 0.44f, 0.0f, 1.0f));
+    if (veilFade > 0.004f) {
+        const int va = static_cast<int>(255.0f * veilFade);
+        dl->AddRectFilled(ImVec2(0, 0), ImVec2(th::kWidth, th::kHeight), IM_COL32(0x16, 0x29, 0x16, va));
+        // Soft center emerald spotlight matching the splash art glow.
+        dl->AddCircleFilled(splashCenter, 360.0f, IM_COL32(0x3E, 0xA6, 0x2F, static_cast<int>(48 * veilFade)), 48);
+        dl->AddCircleFilled(splashCenter, 190.0f, IM_COL32(0x8C, 0xE8, 0x6B, static_cast<int>(38 * veilFade)), 40);
+    }
+
+    // 2) Dual expanding emerald shockwave rings blooming from the center as the logo lifts off.
+    for (int ring = 0; ring < 2; ++ring) {
+        const float rt = (elapsed - 0.08f - ring * 0.11f) / 0.68f;
+        if (rt > 0.0f && rt < 1.0f) {
+            const float re = anim::EaseOut(rt);
+            const float radius = 86.0f + re * (ring == 0 ? 340.0f : 230.0f);
+            const int ra = static_cast<int>((1.0f - rt) * (ring == 0 ? 115.0f : 78.0f));
+            dl->AddCircle(splashCenter, radius, IM_COL32(0x98, 0xE0, 0x34, ra), 64, 2.5f - 1.2f * re);
+        }
+    }
+
+    // 3) Splash wordmark below the center logo gently lifting and fading out as the logo launches.
+    const float wmFade = 1.0f - anim::EaseOut((std::clamp)((elapsed - 0.08f) / 0.30f, 0.0f, 1.0f));
+    if (wmFade > 0.01f) {
+        const float liftY = (1.0f - wmFade) * 26.0f;
+        const int start = dl->VtxBuffer.Size;
+        const char* topLbl = "XB HOMEBREW";
+        const char* bigLbl = "VAULT";
+        const float wTop = draw::Measure(m_f.displayBold, 24.0f, topLbl).x + 11.0f * 4.5f;
+        const float wBig = draw::Measure(m_f.displayBold, 58.0f, bigLbl).x + 5.0f * 7.0f;
+        draw::TrackedText(dl, m_f.displayBold, 24.0f,
+                          ImVec2(splashCenter.x - wTop * 0.5f, splashCenter.y + 120.0f - liftY),
+                          IM_COL32(0xA4, 0xE6, 0x38, 255), topLbl, 4.5f);
+        draw::TrackedText(dl, m_f.displayBold, 58.0f,
+                          ImVec2(splashCenter.x - wBig * 0.5f, splashCenter.y + 148.0f - liftY),
+                          IM_COL32(0xF6, 0xFA, 0xF5, 255), bigLbl, 7.0f);
+        anim::Transform(dl, start, ImVec2(0, 0), wmFade);
+    }
+
+    // 4) Hero logo morph & curved flight from splash center -> top-bar icon slot (0.00s..0.72s).
+    if (elapsed < 0.72f) {
+        const float popT = anim::EaseOut((std::clamp)(elapsed / 0.14f, 0.0f, 1.0f));
+        const float flyT = (std::clamp)((elapsed - 0.12f) / 0.60f, 0.0f, 1.0f);
+        const float flyE = anim::EaseBlade(flyT);
+
+        // Smooth curved flight path sweeping slightly up-left into the top bar.
+        const float arcY = -std::sin(flyE * 3.14159265f) * 44.0f;
+        const ImVec2 pos(splashCenter.x + (destCenter.x - splashCenter.x) * flyE,
+                         splashCenter.y + (destCenter.y - splashCenter.y) * flyE + arcY);
+        const float startSize = 176.0f + 20.0f * popT;
+        const float size = startSize + (64.0f - startSize) * flyE;
+
+        // Soft glowing emerald aura trailing behind the flying emblem.
+        const float glowA = (1.0f - flyE * 0.65f);
+        dl->AddCircleFilled(pos, size * 0.74f, IM_COL32(0x8C, 0xE8, 0x6B, static_cast<int>(64 * glowA)), 40);
+        dl->AddCircle(pos, size * 0.54f, IM_COL32(0xD8, 0xFA, 0xA4, static_cast<int>(130 * glowA)), 40, 2.0f);
+        DrawLogo(dl, pos, size, c.time);
+    }
+
+    // 5) Crisp arrival glint ring around the landed top-bar logo (0.68s..1.12s).
+    const float landT = (elapsed - 0.68f) / 0.44f;
+    if (landT > 0.0f && landT < 1.0f) {
+        const float landE = anim::EaseOut(landT);
+        const float r = 32.0f + landE * 38.0f;
+        const int a = static_cast<int>((1.0f - landT) * 185.0f);
+        dl->AddCircle(destCenter, r, IM_COL32(0xB8, 0xF8, 0x6E, a), 36, 2.4f - 1.4f * landE);
+    }
 }
 
 void Shell::DrawToast(Ctx& c) {
@@ -638,7 +746,8 @@ void Shell::DetailsPage(Ctx& c) {
     const auto state = snap.StateOf(static_cast<size_t>(m_detailsItem));
     const core::InstalledPackage* inst = snap.InstalledFor(static_cast<size_t>(m_detailsItem));
     const bool busy = snap.HasActiveJobFor(item.id);
-    const bool armed = inst && m_armedUninstall == inst->fullName;
+    const bool uninstalling = inst && snap.IsUninstalling(inst->fullName);
+    const bool armed = inst && !uninstalling && m_armedUninstall == inst->fullName;
     const std::string repo = item.GitHubRepo();
     const bool hasPage = !repo.empty() || !item.pageUrl.empty();
 
@@ -750,13 +859,13 @@ void Shell::DetailsPage(Ctx& c) {
             if (m_detailsLinkIndex >= 0 && m_detailsLinkIndex < linkCount) {
                 const auto& lk = links[static_cast<size_t>(m_detailsLinkIndex)];
                 OpenLinkQr(item.title + " · " + lk.title, lk.url, c.time);
-            } else if (!busy) {
+            } else if (!busy && !uninstalling) {
                 PrimaryAction(snap, m_detailsItem);
             }
         }
-        if (in.Has(Action::Secondary) && inst && state == core::InstallState::UpdateAvailable)
+        if (in.Has(Action::Secondary) && inst && !uninstalling && state == core::InstallState::UpdateAvailable)
             m_store->Launch(inst->familyName);
-        if (in.Has(Action::Search) && inst) ArmOrConfirmUninstall(inst->fullName, c.time);
+        if (in.Has(Action::Search) && inst && !uninstalling) ArmOrConfirmUninstall(inst->fullName, c.time);
         if (in.Has(Action::Menu) && hasPage) OpenGitHub(snap, m_detailsItem, c.time);
     }
 
@@ -772,7 +881,35 @@ void Shell::DetailsPage(Ctx& c) {
     dl->AddRectFilled(ImVec2(art.min.x + 5, art.min.y + 8), ImVec2(art.max.x + 5, art.max.y + 8), IM_COL32(0, 0, 0, 70),
                       18.0f);
     ItemArt(c, m_detailsItem, art, 18.0f, ImDrawFlags_RoundAll, /*showcase=*/false);
-    dl->AddRect(art.min, art.max, IM_COL32(255, 255, 255, 48), 18.0f, 1.5f);
+    if (uninstalling) {
+        // Unmistakable live progress overlay across the art card while RemovePackageAsync runs.
+        dl->AddRectFilled(art.min, art.max, IM_COL32(18, 8, 10, 125), 18.0f);
+        const Rect banner{ImVec2(art.min.x, art.max.y - 68.0f), art.max};
+        dl->AddRectFilled(banner.min, banner.max, IM_COL32(0x8C, 0x1D, 0x18, 240), 18.0f, ImDrawFlags_RoundBottom);
+        const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(c.time * 6.0));
+        const ImVec2 dotPos(banner.min.x + 28.0f, banner.min.y + 26.0f);
+        dl->AddCircleFilled(dotPos, 7.0f, IM_COL32(0xFF, 0xB4, 0x54, static_cast<int>(155 + 100 * pulse)), 18);
+        dl->AddText(m_f.displayBold, th::kFontBody, ImVec2(banner.min.x + 48.0f, banner.min.y + 13.0f),
+                    IM_COL32(255, 255, 255, 255), T(S::Uninstalling));
+        // Indeterminate sliding progress bar along the bottom edge of the banner.
+        const Rect bar{ImVec2(banner.min.x + 20.0f, banner.max.y - 16.0f),
+                       ImVec2(banner.max.x - 20.0f, banner.max.y - 9.0f)};
+        dl->AddRectFilled(bar.min, bar.max, IM_COL32(255, 255, 255, 42), 3.5f);
+        const float phase = static_cast<float>(std::fmod(c.time * 0.85, 1.0));
+        const float segW = bar.W() * 0.34f;
+        const float segX0 = bar.min.x + (bar.W() + segW) * phase - segW;
+        const float cx0 = (std::max)(bar.min.x, segX0);
+        const float cx1 = (std::min)(bar.max.x, segX0 + segW);
+        if (cx1 > cx0) dl->AddRectFilled(ImVec2(cx0, bar.min.y), ImVec2(cx1, bar.max.y), IM_COL32(0xFF, 0xC8, 0x64, 245), 3.5f);
+    } else if (armed) {
+        const Rect banner{ImVec2(art.min.x, art.max.y - 52.0f), art.max};
+        dl->AddRectFilled(banner.min, banner.max, IM_COL32(0xB8, 0x22, 0x1A, 240), 18.0f, ImDrawFlags_RoundBottom);
+        draw::CenteredText(dl, m_f.displayBold, th::kFontBody - 1, banner.Center(), IM_COL32(255, 255, 255, 255),
+                           T(S::ConfirmUninstall));
+    }
+    dl->AddRect(art.min, art.max,
+                (armed || uninstalling) ? IM_COL32(0xFF, 0x6B, 0x60, 230) : IM_COL32(255, 255, 255, 48), 18.0f,
+                (armed || uninstalling) ? 2.5f : 1.5f);
 
     const Rect infoCard{ImVec2(a.min.x, art.max.y + 20.0f), ImVec2(a.min.x + leftW, contentBot)};
     dl->AddRectFilled(infoCard.min, infoCard.max, IM_COL32(8, 16, 24, 150), 18.0f);
@@ -785,7 +922,7 @@ void Shell::DetailsPage(Ctx& c) {
     };
     std::vector<Fact> facts = {
         {T(S::Version), item.version.empty() ? "-" : ("v" + item.version)},
-        {T(S::Installed), inst ? ("v" + inst->version.ToString()) : T(S::NotInstalled)},
+        {T(S::Installed), uninstalling ? T(S::Uninstalling) : (inst ? ("v" + inst->version.ToString()) : T(S::NotInstalled))},
         {T(S::Released), item.releaseDate.empty() ? "-" : item.releaseDate},
         {T(S::FirstRelease), item.firstReleaseDate.empty() ? "-" : item.firstReleaseDate},
         {T(S::Compatibility), item.compatibility.empty() ? "-" : item.compatibility},
@@ -825,7 +962,13 @@ void Shell::DetailsPage(Ctx& c) {
     px += draw::Pill(dl, m_f.displayBold, th::kFontSmall - 1, ImVec2(px, y), m_pal.color, IM_COL32(255, 255, 255, 255),
                      catUpper.c_str()) +
           12.0f;
-    if (inst) {
+    if (uninstalling) {
+        const std::string unUpper = ToUpperUtf8(T(S::Uninstalling));
+        const int pa = static_cast<int>(210 + 45 * std::sin(c.time * 6.0));
+        px += draw::Pill(dl, m_f.displayBold, th::kFontSmall - 1, ImVec2(px, y), IM_COL32(0xC8, 0x32, 0x28, pa),
+                         IM_COL32(255, 255, 255, 255), unUpper.c_str()) +
+              12.0f;
+    } else if (inst) {
         const bool upd = state == core::InstallState::UpdateAvailable;
         const std::string v =
             std::string(upd ? T(S::UpdateAvailable) : T(S::Installed)) + "  ·  v" + inst->version.ToString();
@@ -967,15 +1110,15 @@ void Shell::DetailsPage(Ctx& c) {
     c.hints.clear();
     if (m_detailsLinkIndex >= 0) {
         c.hints.push_back({"A", T(S::OpenQr)});
-        if (inst && state == core::InstallState::UpdateAvailable) c.hints.push_back({"X", T(S::Launch)});
-        if (inst) c.hints.push_back({"Y", armed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
+        if (inst && !uninstalling && state == core::InstallState::UpdateAvailable) c.hints.push_back({"X", T(S::Launch)});
+        if (inst && !uninstalling) c.hints.push_back({"Y", armed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
         c.hints.push_back({"B", T(S::HintBack)});
     } else {
         const char* primary = PrimaryActionLabel(snap, m_detailsItem);
         if (state == core::InstallState::Installed && !busy) primary = T(S::Launch);
-        if (!busy) c.hints.push_back({"A", primary});
-        if (inst && state == core::InstallState::UpdateAvailable) c.hints.push_back({"X", T(S::Launch)});
-        if (inst) c.hints.push_back({"Y", armed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
+        if (!busy && !uninstalling) c.hints.push_back({"A", primary});
+        if (inst && !uninstalling && state == core::InstallState::UpdateAvailable) c.hints.push_back({"X", T(S::Launch)});
+        if (inst && !uninstalling) c.hints.push_back({"Y", armed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
         if (hasPage) c.hints.push_back({"Menu", T(S::HintGitHub)});
         c.hints.push_back({"B", T(S::HintBack)});
     }

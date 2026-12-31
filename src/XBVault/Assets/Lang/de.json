@@ -26,6 +26,7 @@
     "update": "Aktualisieren",
     "launch": "Starten",
     "uninstall": "Deinstallieren",
+    "uninstalling": "Wird deinstalliert...",
     "close": "Schließen",
     "details": "Details",
 
@@ -141,7 +142,7 @@
     "link_setup_guide": "Einrichtung",
     "link_video_tutorial": "Video-Anleitung",
     "link_release_notes": "Versionshinweise",
-    "link_nav_cue_browse": "STEUERKREUZ ↓ ZUM STÖBERN · ÖFFNET QR-CODE",
+    "link_nav_cue_browse": "STEUERKREUZ UNTEN ZUM STÖBERN · ÖFFNET QR-CODE",
     "link_nav_cue_qr": "ÖFFNET QR-CODE",
     "author_by_prefix": "von ",
 

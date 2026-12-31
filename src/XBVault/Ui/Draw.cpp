@@ -42,13 +42,27 @@ float Paragraph(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col,
 void CenteredText(ImDrawList* dl, ImFont* font, float size, ImVec2 center, ImU32 col, const char* text) {
     ImFontBaked* baked = font->GetFontBaked(size);
     float minX = FLT_MAX, maxX = -FLT_MAX, minY = FLT_MAX, maxY = -FLT_MAX, pen = 0.0f;
-    for (const char* p = text; *p; ++p) {
-        const ImFontGlyph* g = baked ? baked->FindGlyph(static_cast<ImWchar>(static_cast<unsigned char>(*p))) : nullptr;
+    const unsigned char* p = reinterpret_cast<const unsigned char*>(text);
+    while (*p) {
+        unsigned int cp = *p++;
+        if ((cp & 0xE0u) == 0xC0u && p[0]) {
+            cp = ((cp & 0x1Fu) << 6) | (p[0] & 0x3Fu);
+            p += 1;
+        } else if ((cp & 0xF0u) == 0xE0u && p[0] && p[1]) {
+            cp = ((cp & 0x0Fu) << 12) | ((p[0] & 0x3Fu) << 6) | (p[1] & 0x3Fu);
+            p += 2;
+        } else if ((cp & 0xF8u) == 0xF0u && p[0] && p[1] && p[2]) {
+            cp = ((cp & 0x07u) << 18) | ((p[0] & 0x3Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
+            p += 3;
+        }
+        const ImFontGlyph* g = baked ? baked->FindGlyph(static_cast<ImWchar>(cp)) : nullptr;
         if (!g) continue;
-        minX = (std::min)(minX, pen + g->X0);
-        maxX = (std::max)(maxX, pen + g->X1);
-        minY = (std::min)(minY, g->Y0);
-        maxY = (std::max)(maxY, g->Y1);
+        if (g->Visible) {
+            minX = (std::min)(minX, pen + g->X0);
+            maxX = (std::max)(maxX, pen + g->X1);
+            minY = (std::min)(minY, g->Y0);
+            maxY = (std::max)(maxY, g->Y1);
+        }
         pen += g->AdvanceX;
     }
     if (minX > maxX) {  // no glyph info: fall back to the line box
@@ -155,7 +169,7 @@ float Pill(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 bg, ImU32
     const float padX = size * 0.6f, padY = size * 0.25f;
     const ImVec2 max(pos.x + ts.x + padX * 2, pos.y + ts.y + padY * 2);
     dl->AddRectFilled(pos, max, bg, (max.y - pos.y) * 0.5f);
-    dl->AddText(font, size, ImVec2(pos.x + padX, pos.y + padY), fg, text);
+    CenteredText(dl, font, size, ImVec2((pos.x + max.x) * 0.5f, (pos.y + max.y) * 0.5f), fg, text);
     return max.x - pos.x;
 }
 

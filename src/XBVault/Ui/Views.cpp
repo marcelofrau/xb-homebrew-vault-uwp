@@ -726,6 +726,7 @@ void Shell::InstalledView(Ctx& c) {
     const auto& sel = snap.installed[static_cast<size_t>(m_vaultIndex)];
     const int selItem = snap.installedToItem[static_cast<size_t>(m_vaultIndex)];
     const bool selUpdate = selItem >= 0 && snap.StateOf(static_cast<size_t>(selItem)) == core::InstallState::UpdateAvailable;
+    const bool selUninstalling = snap.IsUninstalling(sel.fullName);
 
     if (!c.overlayOpen) {
         const auto& in = *c.in;
@@ -736,9 +737,11 @@ void Shell::InstalledView(Ctx& c) {
         if (in.Has(Action::Down)) m_vaultIndex = (std::min)(n - 1, m_vaultIndex + cols);
         if (m_vaultIndex != prev) m_armedUninstall.clear();
         if (in.Has(Action::Back)) m_armedUninstall.clear();
-        if (in.Has(Action::Accept)) m_store->Launch(sel.familyName);
-        if (in.Has(Action::Secondary) && selUpdate) PrimaryAction(snap, selItem);
-        if (in.Has(Action::Search)) ArmOrConfirmUninstall(sel.fullName, c.time);
+        if (!selUninstalling) {
+            if (in.Has(Action::Accept)) m_store->Launch(sel.familyName);
+            if (in.Has(Action::Secondary) && selUpdate) PrimaryAction(snap, selItem);
+            if (in.Has(Action::Search)) ArmOrConfirmUninstall(sel.fullName, c.time);
+        }
         if (in.Has(Action::Menu) && selItem >= 0) m_detailsItem = selItem;
     }
 
@@ -755,7 +758,8 @@ void Shell::InstalledView(Ctx& c) {
         const int item = snap.installedToItem[static_cast<size_t>(i)];
         const bool focused = i == m_vaultIndex;
         const bool upd = item >= 0 && snap.StateOf(static_cast<size_t>(item)) == core::InstallState::UpdateAvailable;
-        const bool armed = m_armedUninstall == p.fullName;
+        const bool uninstalling = snap.IsUninstalling(p.fullName);
+        const bool armed = !uninstalling && m_armedUninstall == p.fullName;
         const Rect r{ImVec2(tx, ty), ImVec2(tx + th::kTileW, ty + th::kTileH)};
 
         const int vtxStart = dl->VtxBuffer.Size;
@@ -808,7 +812,23 @@ void Shell::InstalledView(Ctx& c) {
             draw::Pill(dl, m_f.displayBold, th::kFontSmall - 2, ImVec2(art.max.x - w - 10, art.min.y + 10),
                        WithAlpha(th::kWarning, 235), IM_COL32(0x16, 0x12, 0x06, 255), label);
         }
-        if (armed) {
+        if (uninstalling) {
+            dl->AddRectFilled(art.min, art.max, IM_COL32(18, 8, 10, 120), th::kCardRounding, ImDrawFlags_RoundTop);
+            const Rect banner{ImVec2(art.min.x, art.max.y - 46.0f), art.max};
+            dl->AddRectFilled(banner.min, banner.max, IM_COL32(0x8C, 0x1D, 0x18, 240));
+            draw::CenteredText(dl, m_f.displayBold, th::kFontSmall - 2,
+                               ImVec2(banner.Center().x, banner.min.y + 17.0f), IM_COL32(255, 255, 255, 255),
+                               T(S::Uninstalling));
+            const Rect bar{ImVec2(banner.min.x + 12.0f, banner.max.y - 10.0f),
+                           ImVec2(banner.max.x - 12.0f, banner.max.y - 5.0f)};
+            dl->AddRectFilled(bar.min, bar.max, IM_COL32(255, 255, 255, 42), 2.5f);
+            const float phase = static_cast<float>(std::fmod(c.time * 0.85, 1.0));
+            const float segW = bar.W() * 0.36f;
+            const float segX0 = bar.min.x + (bar.W() + segW) * phase - segW;
+            const float cx0 = (std::max)(bar.min.x, segX0);
+            const float cx1 = (std::min)(bar.max.x, segX0 + segW);
+            if (cx1 > cx0) dl->AddRectFilled(ImVec2(cx0, bar.min.y), ImVec2(cx1, bar.max.y), IM_COL32(0xFF, 0xC8, 0x64, 245), 2.5f);
+        } else if (armed) {
             const Rect banner{ImVec2(art.min.x, art.max.y - 38.0f), art.max};
             dl->AddRectFilled(banner.min, banner.max, IM_COL32(0xB8, 0x22, 0x1A, 235));
             draw::CenteredText(dl, m_f.displayBold, th::kFontSmall - 2, banner.Center(),
@@ -829,8 +849,8 @@ void Shell::InstalledView(Ctx& c) {
         draw::Text(dl, m_f.condensed, th::kFontSmall, ImVec2(r.min.x + pad, y), WithAlpha(InkMuted(), 180), sub.c_str(),
                    tw);
 
-        dl->AddRect(r.min, r.max, armed ? IM_COL32(0xFF, 0x6B, 0x60, 220) : IM_COL32(255, 255, 255, 38),
-                    th::kCardRounding, armed ? 2.5f : 1.5f);
+        dl->AddRect(r.min, r.max, (armed || uninstalling) ? IM_COL32(0xFF, 0x6B, 0x60, 220) : IM_COL32(255, 255, 255, 38),
+                    th::kCardRounding, (armed || uninstalling) ? 2.5f : 1.5f);
 
         const float scale = 1.0f + 0.04f * hot;
         const ImVec2 lift(0.0f, -6.0f * hot);
@@ -846,10 +866,13 @@ void Shell::InstalledView(Ctx& c) {
     dl->PopClipRect();
 
     // Contextual gamepad hints for the focused installed card (unified in bottom bar).
-    const bool selArmed = m_armedUninstall == sel.fullName;
-    c.hints = {{"A", T(S::Launch)}};
-    if (selUpdate) c.hints.push_back({"X", T(S::Update)});
-    c.hints.push_back({"Y", selArmed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
+    const bool selArmed = !selUninstalling && m_armedUninstall == sel.fullName;
+    c.hints.clear();
+    if (!selUninstalling) {
+        c.hints.push_back({"A", T(S::Launch)});
+        if (selUpdate) c.hints.push_back({"X", T(S::Update)});
+        c.hints.push_back({"Y", selArmed ? T(S::ConfirmUninstall) : T(S::Uninstall)});
+    }
     if (selItem >= 0) c.hints.push_back({"Menu", T(S::Details)});
     if (updatable > 0) c.hints.push_back({"View", T(S::UpdateAll)});
 }
@@ -1531,9 +1554,16 @@ void Shell::SettingsView(Ctx& c) {
                 if (in.Has(Action::Accept) && sel.enabled) {
                     switch (sel.id) {
                         case kSelf:
-                            if (snap.self.state == St::Available) { m_store->InstallSelfUpdate(); m_blade = Downloads; }
-                            else if (snap.self.state == St::ReadyToRestart) pkg::RestartApp();
-                            else m_store->CheckSelfUpdate();
+                            if (snap.self.state == St::Available) {
+                                const std::string url = snap.self.releaseUrl.empty()
+                                                            ? (std::string("https://github.com/") + svc::kSelfRepo + "/releases/latest")
+                                                            : snap.self.releaseUrl;
+                                OpenLinkQr("XB Homebrew Vault  v" + snap.self.latest, url, c.time);
+                            } else if (snap.self.state == St::ReadyToRestart) {
+                                pkg::RestartApp();
+                            } else {
+                                m_store->CheckSelfUpdate();
+                            }
                             break;
                         case kUpdateAll: m_store->UpdateAll(); m_blade = Downloads; break;
                         case kUrl: m_keyboard.Open(T(S::UrlTitle), "https://"); break;
@@ -1750,9 +1780,16 @@ void Shell::AboutView(Ctx& c) {
 
     if (!c.overlayOpen) {
         if (c.in->Has(Action::Accept)) {
-            if (su.state == St::Available) { m_store->InstallSelfUpdate(); m_blade = Downloads; }
-            else if (su.state == St::ReadyToRestart) pkg::RestartApp();
-            else if (su.state != St::Checking && su.state != St::Installing) m_store->CheckSelfUpdate();
+            if (su.state == St::Available) {
+                const std::string url = su.releaseUrl.empty()
+                                            ? (std::string("https://github.com/") + svc::kSelfRepo + "/releases/latest")
+                                            : su.releaseUrl;
+                OpenLinkQr("XB Homebrew Vault  v" + su.latest, url, t);
+            } else if (su.state == St::ReadyToRestart) {
+                pkg::RestartApp();
+            } else if (su.state != St::Checking && su.state != St::Installing) {
+                m_store->CheckSelfUpdate();
+            }
         }
         if (c.in->Has(Action::Secondary))
             OpenLinkQr("XB Homebrew Vault (UWP)", "https://github.com/marcelofrau/xb-homebrew-vault-uwp", t);
@@ -1854,7 +1891,8 @@ void Shell::AboutView(Ctx& c) {
         const float ph = (th::kFontSmall - 2) + 12.0f;
         dl->AddRectFilled(ImVec2(bx0, y), ImVec2(bx0 + pw, y + ph), IM_COL32(0x14, 0x36, 0x16, 235), 8.0f);
         dl->AddRect(ImVec2(bx0, y), ImVec2(bx0 + pw, y + ph), IM_COL32(0x98, 0xE0, 0x34, 220), 8.0f, 1.5f);
-        dl->AddText(m_f.displayBold, th::kFontSmall - 2, ImVec2(bx0 + 14.0f, y + 6.0f), IM_COL32(0xE0, 0xFB, 0xA8, 255), "UWP");
+        draw::CenteredText(dl, m_f.displayBold, th::kFontSmall - 2, ImVec2(bx0 + pw * 0.5f, y + ph * 0.5f),
+                           IM_COL32(0xE0, 0xFB, 0xA8, 255), "UWP");
         draw::TrackedText(dl, m_f.displayBold, th::kFontSmall - 1, ImVec2(bx0 + pw + 16.0f, y + 6.0f), InkMuted(),
                           "XBOX SERIES X|S  ·  DEV MODE", 2.0f);
     }

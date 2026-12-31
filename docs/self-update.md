@@ -1,8 +1,8 @@
-# Self-update
+# App Update Check & Release Flow
 
-XB Homebrew Vault updates itself from the GitHub releases of
-`marcelofrau/xb-homebrew-vault-uwp`. **Untested on a console**: verify it in
-M1 (see the checklist below).
+XB Homebrew Vault checks for newer releases of
+`marcelofrau/xb-homebrew-vault-uwp` at startup and on demand from **Settings →
+System** or **About**.
 
 ## Flow
 
@@ -10,29 +10,31 @@ M1 (see the checklist below).
 sequenceDiagram
     participant App as XB Homebrew Vault
     participant GH as GitHub API
-    participant PM as PackageManager
-    App->>GH: GET /repos/marcelofrau/xb-homebrew-vault-uwp/releases/latest (at startup, and Settings > Check for app updates)
-    GH-->>App: tag_name, assets[] (XBHomebrewVault-UWP_<a.b.c.d>_x64.zip)
+    App->>GH: GET /repos/marcelofrau/xb-homebrew-vault-uwp/releases/latest
+    GH-->>App: tag_name, html_url, assets[] (XBHomebrewVault-UWP_<a.b.c.d>_x64.zip)
     App->>App: newer than Package::Current().Id().Version()? -> badge "Update available"
-    App->>App: user picks Update now -> normal install job (resolve, download, unzip)
-    App->>App: read AppxManifest.xml from the .msix -> Identity Name == ours -> self-update
-    App->>PM: AddPackageByUriAsync(file:///..., AddPackageOptions{ ForceTargetAppShutdown = true, DeferRegistrationWhenPackagesAreInUse = false })
-    Note over PM: Out-of-process AppXDeploymentServer stages the MSIX, closes the old process, registers the new version for the user, and removes the old version
-    App->>App: Next launch starts on the new version (and cleans TempState\staging on startup)
+    App->>App: user picks Update now -> opens QR Code overlay for the GitHub release URL
+    Note over App: User scans QR on PC/phone and installs the ZIP via Xbox Device Portal (:11443)
 ```
 
 - Detection uses the 4-part version in the asset name when present (more precise
   than the tag), else the tag (`v0.2.0` becomes `0.2.0.0`). Code: `core::ParseSelfUpdateRelease` + `Store::DoCheckSelfUpdate`.
-- Any install path (catalog entry, URL, USB file) that turns out to be this
-  app's identity takes the self-update route (`Store::DoInstall`, step 5).
-- **Measured on Xbox Series X Dev Mode (2026-12-31, 0.9.0.17 -> 0.9.1.18):**
-  `DeferRegistrationWhenPackagesAreInUse = true` staged `0.9.1.18` only under
-  `NT AUTHORITY\SYSTEM`, leaving `0.9.0.17` registered for `XBOX\UserMgr2` /
-  `XBOX\DefaultAccount`. Neither `CoreApplication::RequestRestartAsync` nor
-  relaunching from the Dev Home tile completed deferred registration.
-  Self-update therefore uses `ForceTargetAppShutdown = true` with
-  `DeferRegistrationWhenPackagesAreInUse = false` so `AppXDeploymentServer`
-  completes user registration immediately.
+- **Why in-place `PackageManager` self-update is disabled on Xbox Dev Mode
+  (measured live on retail Xbox Series X, 2026-12-31):**
+  1. `DeferRegistrationWhenPackagesAreInUse = true` (`0.9.0.17 -> 0.9.1.18`)
+     staged `0.9.1.18` only under `NT AUTHORITY\SYSTEM`; neither
+     `CoreApplication::RequestRestartAsync` nor relaunching from Dev Home
+     completed user registration.
+  2. `ForceTargetAppShutdown = true` (`0.9.1.19 -> 0.9.2.20`) registered
+     `0.9.2.20` only for `XBOX\UserMgr2` while leaving `0.9.1.19` registered for
+     `XBOX\DefaultAccount` (Device Portal installs for both users, whereas a
+     non-admin AppContainer cannot register for `DefaultAccount`). Launching
+     then failed with `0x80073D06` (`ERROR_INSTALL_PACKAGE_DOWNGRADE`), and
+     even after removing `0.9.1.19`, launching a `UserMgr2`-only package failed
+     with `0x8D160120`.
+  3. Therefore, `Update now` opens the QR Code overlay for the GitHub release
+     and `Store::DoInstall` safely refuses installing `XBHomebrewVault.Uwp` over
+     itself so the Dev Home tile can never be bricked.
 
 ## Publishing a release
 

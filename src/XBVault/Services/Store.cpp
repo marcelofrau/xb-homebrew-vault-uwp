@@ -80,6 +80,10 @@ bool StoreSnapshot::HasActiveJobFor(const std::string& itemId) const {
     return std::any_of(jobs.begin(), jobs.end(), [&](const Job& j) { return j.itemId == itemId && !IsFinished(j.stage); });
 }
 
+bool StoreSnapshot::IsUninstalling(const std::string& fullName) const {
+    return !fullName.empty() && uninstallingPackages.count(fullName) != 0;
+}
+
 std::vector<int> StoreSnapshot::UpdatableItems() const {
     std::vector<int> out;
     for (size_t i = 0; i < catalog.items.size(); ++i)
@@ -661,16 +665,19 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
         if (d.url != main->url) deps.push_back(paths::ToWide(d.url));
     std::wstring mainPath = paths::ToWide(main->url);
 
-    // 5) Self-update? Read the identity from the package itself, so it also works for
-    //    catalog entries, URLs and USB files that turn out to be this app.
+    // 5) Self-update guard: on Xbox Dev Mode, Device Portal installs packages for both
+    //    XBOX\DefaultAccount and XBOX\UserMgr2, whereas in-app PackageManager can only
+    //    update UserMgr2 (all-user APIs return E_ACCESSDENIED). Self-updating via
+    //    PackageManager leaves DefaultAccount on the old version and bricks the Dev Home
+    //    tile with 0x80073D06 / 0x8D160120 (measured live on Series X). Refuse safely
+    //    here instead of corrupting the installed package; the UI opens the release QR.
     const auto identity = pkg::ReadIdentity(mainPath);
     const core::PackageIdentity self = pkg::CurrentIdentity();
     const bool isSelf = identity && !self.name.empty() && identity->name == self.name;
     if (isSelf) {
-        XBV_LOG_INFO("job %d is a self-update: %s -> %s", jobId, self.version.ToString().c_str(),
-                     identity->version.ToString().c_str());
-        UpdateJob(jobId, [](Job& j) { j.selfUpdate = true; });
-        Publish([](StoreSnapshot& s) { s.self.state = SelfUpdate::State::Installing; });
+        XBV_LOG_WARN("job %d: blocked in-place self-update (%s -> %s) to avoid Xbox DefaultAccount split registration",
+                     jobId, self.version.ToString().c_str(), identity->version.ToString().c_str());
+        return fail("Update XB Homebrew Vault via Xbox Device Portal (scan the release QR in Settings or About)");
     }
 
     // 6) Install.
@@ -840,10 +847,14 @@ void Store::ScanLocalPackages() {
 }
 
 void Store::Uninstall(const std::string& fullName) {
+    if (fullName.empty()) return;
+    if (Snapshot()->IsUninstalling(fullName)) return;
+    Publish([&](StoreSnapshot& s) { s.uninstallingPackages.insert(fullName); });
     m_control.Post([this, fullName] {
         const pkg::Result r = pkg::Uninstall(fullName);
-        Toast(r.ok ? "Uninstalled" : "Uninstall failed: " + r.error);
         DoListInstalled();
+        Publish([&](StoreSnapshot& s) { s.uninstallingPackages.erase(fullName); });
+        Toast(r.ok ? "Uninstalled" : "Uninstall failed: " + r.error);
     });
 }
 

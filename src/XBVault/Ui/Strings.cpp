@@ -46,6 +46,7 @@ constexpr Entry kTable[] = {
     {"update", "Update"},
     {"launch", "Launch"},
     {"uninstall", "Uninstall"},
+    {"uninstalling", "Uninstalling..."},
     {"close", "Close"},
     {"details", "Details"},
 

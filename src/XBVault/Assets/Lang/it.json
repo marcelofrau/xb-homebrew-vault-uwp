@@ -26,6 +26,7 @@
     "update": "Aggiorna",
     "launch": "Avvia",
     "uninstall": "Disinstalla",
+    "uninstalling": "Disinstallazione...",
     "close": "Chiudi",
     "details": "Dettagli",
 
@@ -141,7 +142,7 @@
     "link_setup_guide": "Guida configurazione",
     "link_video_tutorial": "Video tutorial",
     "link_release_notes": "Note di rilascio",
-    "link_nav_cue_browse": "D-PAD ↓ PER NAVIGARE · APRE CODICE QR",
+    "link_nav_cue_browse": "D-PAD GIÙ PER NAVIGARE · APRE CODICE QR",
     "link_nav_cue_qr": "APRE CODICE QR",
     "author_by_prefix": "di ",
 

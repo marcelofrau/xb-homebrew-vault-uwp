@@ -71,6 +71,7 @@ struct StoreSnapshot {
     std::shared_ptr<const core::Overrides> overrides;  // package-overrides.json (desktop's file)
 
     std::vector<Job> jobs;
+    std::set<std::string> uninstallingPackages;  // fullNames currently running RemovePackageAsync
     SelfUpdate self;
 
     bool scanningLocal = false;
@@ -84,6 +85,7 @@ struct StoreSnapshot {
     core::InstallState StateOf(size_t itemIndex) const;
     const core::InstalledPackage* InstalledFor(size_t itemIndex) const;
     bool HasActiveJobFor(const std::string& itemId) const;
+    bool IsUninstalling(const std::string& fullName) const;
     std::vector<int> UpdatableItems() const;  // catalog indices with an update
 };
 

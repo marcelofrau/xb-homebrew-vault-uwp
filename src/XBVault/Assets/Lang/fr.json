@@ -26,6 +26,7 @@
     "update": "Mettre à jour",
     "launch": "Lancer",
     "uninstall": "Désinstaller",
+    "uninstalling": "Désinstallation...",
     "close": "Fermer",
     "details": "Détails",
 
@@ -141,7 +142,7 @@
     "link_setup_guide": "Guide d'installation",
     "link_video_tutorial": "Tutoriel vidéo",
     "link_release_notes": "Notes de version",
-    "link_nav_cue_browse": "D-PAD ↓ POUR PARCOURIR · OUVRE QR CODE",
+    "link_nav_cue_browse": "D-PAD BAS POUR PARCOURIR · OUVRE QR CODE",
     "link_nav_cue_qr": "OUVRE QR CODE",
     "author_by_prefix": "par ",
 

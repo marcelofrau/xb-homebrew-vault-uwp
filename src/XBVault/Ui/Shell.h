@@ -101,8 +101,9 @@ private:
     void ApplySettings(const core::AppSettings& next);
     void DrawBackground(ImDrawList* dl, double time);
     void DrawBlades(ImDrawList* dl, draw::Rect& content, bool animatedBg);
-    void DrawHeader(Ctx& c, bool gamepadConnected);
+    void DrawHeader(Ctx& c, bool gamepadConnected, bool hideLogo = false);
     void DrawHints(Ctx& c);
+    void DrawIntroOverlay(Ctx& c, float elapsed);
     void DrawToast(Ctx& c);
     void DrawQrOverlay(Ctx& c);
     // In-blade sub-pages (no modals): details of a catalog item, USB package list.
@@ -173,6 +174,7 @@ private:
     std::vector<std::pair<ImVec2, double>> m_ripples;  // About page ripple emitters (pos, start)
     double m_nextRipple = 0.0;
     double m_now = 0.0;
+    double m_introStart = -1.0;
     bool m_animInit = false;
 
     // Browse > Featured tab (weighted-random rotation across the full catalog, biased toward recent)

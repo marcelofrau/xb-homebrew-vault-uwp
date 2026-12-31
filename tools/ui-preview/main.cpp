@@ -33,6 +33,7 @@ struct Scene {
     std::vector<input::Action> script;  // one action per frame, then the UI settles
     int settle = 100;                    // frames to let animations finish (mid-animation shots use fewer)
     const char* lang = "en";
+    bool showUninstalling = false;       // marks the first installed package as actively uninstalling
 };
 
 bool ReadText(const std::wstring& path, std::string& out) {
@@ -286,6 +287,8 @@ int wmain(int argc, wchar_t** argv) {
         {"23-settings-fr.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Accept}, 100, "fr"},
         {"24-about-it.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::NextBlade}, 100, "it"},
         {"25-browse-de.png", {}, 100, "de"},
+        {"26-boot-intro-midway.png", {}, 24, "en"},
+        {"27-details-uninstalling.png", {A::NextBlade, A::Menu}, 100, "pt-BR", true},
     };
 
     // Warm the image cache once (all art the scenes can show).
@@ -321,7 +324,12 @@ int wmain(int argc, wchar_t** argv) {
         printf("images: %zu failed to load/decode\n", failed);
     }
 
+    const auto baseSnap = *store.Snapshot();
     for (const Scene& sc : scenes) {
+        svc::StoreSnapshot snapCopy = baseSnap;
+        if (sc.showUninstalling && !snapCopy.installed.empty())
+            snapCopy.uninstallingPackages.insert(snapCopy.installed[0].fullName);
+        store.InjectSnapshotForPreview(std::move(snapCopy));
         ui::SetLanguage(sc.lang ? sc.lang : "en");
         ui::Shell shell;
         shell.Init(&store, &textures, fonts);

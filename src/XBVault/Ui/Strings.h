@@ -17,7 +17,7 @@ enum class S {
     BladeBrowse, BladeInstalled, BladeDownloads, BladeSettings, BladeAbout,
     SubBrowse, SubInstalled, SubDownloads, SubSettings, SubAbout,
     TabFeatured, TabAll, Highlight, RecentlyUpdated,
-    Install, Update, Launch, Uninstall, Close, Details,
+    Install, Update, Launch, Uninstall, Uninstalling, Close, Details,
     Installed, NotInstalled, UpdateAvailable, Experimental, Active,
     HintSelect, HintBack, HintGitHub, HintSearch, HintCategory, HintBlade, HintAdjust, HintToggle, OpenQr,
     LoadingCatalog, OfflineCatalog, CatalogError, NoInstalled, NoJobs, NoJobsHint, Free, Gamepad, NoGamepad,
