@@ -30,8 +30,8 @@ void Text(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const
 float Paragraph(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, ImU32 col, const char* text, float wrapWidth,
                 int maxLines) {
     if (!text || !*text) return 0.0f;
-    const float lineH = size * 1.25f;
-    const float maxH = lineH * static_cast<float>(maxLines);
+    const float lineH = font->CalcTextSizeA(size, FLT_MAX, 0.0f, "Ag").y;
+    const float maxH = lineH * static_cast<float>(maxLines) + 2.0f;
     const ImVec2 full = font->CalcTextSizeA(size, FLT_MAX, wrapWidth, text);
     const float h = (std::min)(full.y, maxH);
     const ImVec4 clip(pos.x, pos.y, pos.x + wrapWidth, pos.y + h);

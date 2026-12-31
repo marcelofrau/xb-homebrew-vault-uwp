@@ -13,14 +13,14 @@
     <ProjectGuid>{55B6DE6B-6088-4A43-AA6C-E1E498DE7A5E}</ProjectGuid>
     <ProjectName>UiPreview</ProjectName>
     <RootNamespace>UiPreview</RootNamespace>
-    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformVersion Condition="'$(WindowsTargetPlatformVersion)' == ''">10.0.26100.0</WindowsTargetPlatformVersion>
     <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\'))</RepoRoot>
     <AppSrc>$(RepoRoot)src\XBVault\</AppSrc>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset Condition="'$(PlatformToolset)' == ''">v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
     <UseDebugLibraries Condition="'$(Configuration)' == 'Debug'">true</UseDebugLibraries>
   </PropertyGroup>
@@ -60,9 +60,12 @@
     <ClCompile Include="$(AppSrc)Core\Catalog.cpp" />
     <ClCompile Include="$(AppSrc)Core\Installed.cpp" />
     <ClCompile Include="$(AppSrc)Core\Overrides.cpp" />
+    <ClCompile Include="$(AppSrc)Core\QrCode.cpp" />
+    <ClCompile Include="$(AppSrc)Core\Settings.cpp" />
     <ClCompile Include="$(AppSrc)Core\Version.cpp" />
     <ClCompile Include="$(AppSrc)Gfx\TextureCache.cpp" />
     <ClCompile Include="$(AppSrc)Input\Gamepad.cpp" />
+    <ClCompile Include="$(AppSrc)Platform\Audio.cpp" />
     <ClCompile Include="$(AppSrc)Platform\Http.cpp" />
     <ClCompile Include="$(AppSrc)Platform\Log.cpp" />
     <ClCompile Include="$(AppSrc)Platform\PackageService.cpp" />
@@ -77,6 +80,7 @@
     <ClCompile Include="$(AppSrc)Ui\Shell.cpp" />
     <ClCompile Include="$(AppSrc)Ui\Strings.cpp" />
     <ClCompile Include="$(AppSrc)Ui\Views.cpp" />
+    <ClCompile Include="$(AppSrc)Ui\Xbox3D.cpp" />
     <ClCompile Include="..\..\third_party\imgui\imgui.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><WarningLevel>TurnOffAllWarnings</WarningLevel></ClCompile>
     <ClCompile Include="..\..\third_party\imgui\imgui_draw.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><WarningLevel>TurnOffAllWarnings</WarningLevel></ClCompile>
     <ClCompile Include="..\..\third_party\imgui\imgui_tables.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><WarningLevel>TurnOffAllWarnings</WarningLevel></ClCompile>

@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Gfx/D3D11Context.h"
 #include "Platform/Log.h"
+#include "Platform/Paths.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -29,11 +30,16 @@ bool D3D11Context::Init(const winrt::Windows::UI::Core::CoreWindow& window, UINT
         return false;
     }
 
+    m_featureLevel = got;
     ComPtr<IDXGIDevice1> dxgiDevice;
     ComPtr<IDXGIAdapter> adapter;
     ComPtr<IDXGIFactory2> factory;
     m_device.As(&dxgiDevice);
     dxgiDevice->GetAdapter(&adapter);
+    if (adapter) {
+        DXGI_ADAPTER_DESC ad{};
+        if (SUCCEEDED(adapter->GetDesc(&ad))) m_adapterName = paths::ToUtf8(ad.Description);
+    }
     adapter->GetParent(IID_PPV_ARGS(&factory));
 
     DXGI_SWAP_CHAIN_DESC1 desc{};
@@ -80,6 +86,34 @@ void D3D11Context::Present() {
         // TODO(M1): device-lost recovery. Rare on Xbox; log so it shows up in field reports.
         XBV_LOG_ERROR("Present: device lost 0x%08X", static_cast<unsigned>(hr));
     }
+}
+
+bool D3D11Context::CaptureBackBufferBgra(std::vector<uint8_t>& outBgra, UINT& outW, UINT& outH) {
+    if (!m_device || !m_context || !m_swapChain) return false;
+    ComPtr<ID3D11Texture2D> back;
+    if (FAILED(m_swapChain->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
+    D3D11_TEXTURE2D_DESC d{};
+    back->GetDesc(&d);
+    d.Usage = D3D11_USAGE_STAGING;
+    d.BindFlags = 0;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    d.MiscFlags = 0;
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(m_device->CreateTexture2D(&d, nullptr, &staging))) return false;
+    m_context->CopyResource(staging.Get(), back.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(m_context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+    outW = d.Width;
+    outH = d.Height;
+    outBgra.resize(static_cast<size_t>(d.Width) * d.Height * 4);
+    for (UINT y = 0; y < d.Height; ++y) {
+        const uint8_t* src = static_cast<const uint8_t*>(m.pData) + static_cast<size_t>(y) * m.RowPitch;
+        uint8_t* dst = outBgra.data() + static_cast<size_t>(y) * d.Width * 4;
+        memcpy(dst, src, d.Width * 4);
+        for (UINT x = 0; x < d.Width; ++x) dst[x * 4 + 3] = 255;
+    }
+    m_context->Unmap(staging.Get(), 0);
+    return true;
 }
 
 void D3D11Context::Shutdown() {

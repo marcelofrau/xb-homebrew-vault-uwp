@@ -1,7 +1,8 @@
 // Font set (all SIL OFL 1.1, licenses in Assets/Fonts/licenses/):
-//   display / displayBold  Oxanium       titles, blade labels, buttons, tabs, badges
-//   body / bodyBold        Barlow        descriptions and list text (reads well at 3 m)
-//   mono                   Share Tech Mono  versions, sizes, progress, "vault readouts"
+//   display / displayBold      Oxanium           titles, blade labels, buttons, tabs, badges
+//   body / bodyBold            Barlow            descriptions and list text (reads well at 3 m)
+//   condensed / condensedBold  Barlow Condensed  card details, author lines, URLs & paths
+//   mono                       Share Tech Mono   versions, sizes, progress, "vault readouts"
 // ImGui 1.92+ has a dynamic atlas, so every font renders crisply at any size.
 #pragma once
 
@@ -16,6 +17,8 @@ struct Fonts {
     ImFont* displayBold = nullptr;
     ImFont* body = nullptr;
     ImFont* bodyBold = nullptr;
+    ImFont* condensed = nullptr;
+    ImFont* condensedBold = nullptr;
     ImFont* mono = nullptr;
 };
 

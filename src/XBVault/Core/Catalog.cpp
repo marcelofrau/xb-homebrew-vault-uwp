@@ -51,6 +51,38 @@ std::string CatalogItem::GitHubRepo() const {
     return repo;
 }
 
+std::string CatalogItem::AuthorSummary() const {
+    // Prefer Xbox porters & developers first, deduplicated case-insensitively.
+    static constexpr const char* kRoleOrder[] = {"porters", "developers", "maintainers", "mod_authors", "prebuilt_by"};
+    std::vector<std::string> names;
+    std::vector<std::string> seenLower;
+    auto add = [&](const std::string& raw) {
+        if (raw.empty() || names.size() >= 3) return;
+        std::string low = raw;
+        for (char& ch : low) ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
+        if (std::find(seenLower.begin(), seenLower.end(), low) != seenLower.end()) return;
+        seenLower.push_back(std::move(low));
+        names.push_back(raw);
+    };
+    for (const char* role : kRoleOrder)
+        for (const auto& c : contributors)
+            if (c.role == role) add(c.name);
+    for (const auto& c : contributors) add(c.name);
+
+    if (!names.empty()) {
+        std::string out;
+        for (size_t i = 0; i < names.size(); ++i) {
+            if (i > 0) out += ", ";
+            out += names[i];
+        }
+        return out;
+    }
+    const std::string repo = GitHubRepo();
+    const size_t slash = repo.find('/');
+    if (slash != std::string::npos && slash > 0) return repo.substr(0, slash);
+    return {};
+}
+
 std::vector<std::string> Catalog::Categories() const {
     std::vector<std::string> out;
     for (const auto& item : items)

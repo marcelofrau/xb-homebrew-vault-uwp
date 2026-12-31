@@ -3,12 +3,15 @@
 #include "Platform/Paths.h"
 
 #include <cstdarg>
+#include <deque>
 
 namespace xbv::log {
 
 namespace {
+constexpr size_t kRingCap = 1000;
 std::mutex g_mutex;
 FILE* g_file = nullptr;
+std::deque<std::string> g_ring;
 }  // namespace
 
 void Init() {
@@ -42,9 +45,21 @@ void Write(std::string_view level, std::string_view message) {
     line.push_back('\n');
 
     std::lock_guard lock(g_mutex);
+    if (g_ring.size() >= kRingCap) g_ring.pop_front();
+    g_ring.push_back(line);
     if (g_file) fwrite(line.data(), 1, line.size(), g_file);
     // Tile-launch kill rule: never call OutputDebugString without a debugger.
     if (IsDebuggerPresent()) OutputDebugStringA(line.c_str());
+}
+
+std::vector<std::string> Tail(size_t maxLines) {
+    std::lock_guard lock(g_mutex);
+    const size_t n = g_ring.size();
+    const size_t count = (std::min)(n, maxLines);
+    std::vector<std::string> out;
+    out.reserve(count);
+    for (size_t i = n - count; i < n; ++i) out.push_back(g_ring[i]);
+    return out;
 }
 
 std::string Format(const char* fmt, ...) {

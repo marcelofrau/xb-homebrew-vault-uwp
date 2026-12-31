@@ -28,7 +28,7 @@ std::string BaseName(const std::string& entry) {
 
 }  // namespace
 
-Extracted ExtractPackages(const std::wstring& zipPath, const std::wstring& destDir) {
+Extracted ExtractPackages(const std::wstring& zipPath, const std::wstring& destDir, const ExtractProgress& progress) {
     Extracted out;
     FILE* in = nullptr;
     if (_wfopen_s(&in, zipPath.c_str(), L"rb") != 0 || !in) {
@@ -46,34 +46,85 @@ Extracted ExtractPackages(const std::wstring& zipPath, const std::wstring& destD
         return out;
     }
 
-    paths::EnsureDirectory(destDir);
+    struct Wanted {
+        mz_uint index;
+        std::string name;
+        std::string base;
+        uint64_t uncompSize;
+    };
+    std::vector<Wanted> wanted;
+    uint64_t totalBytes = 0;
     const mz_uint count = mz_zip_reader_get_num_files(&zip);
     for (mz_uint i = 0; i < count; ++i) {
         mz_zip_archive_file_stat st{};
         if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory) continue;
         const std::string name = st.m_filename;
         if (!IsWantedEntry(name)) continue;
+        wanted.push_back({i, name, BaseName(name), static_cast<uint64_t>(st.m_uncomp_size)});
+        totalBytes += static_cast<uint64_t>(st.m_uncomp_size);
+    }
 
-        const std::wstring target = destDir + L"\\" + paths::ToWide(BaseName(name));
-        FILE* outFile = nullptr;
-        if (_wfopen_s(&outFile, target.c_str(), L"wb") != 0 || !outFile) {
-            out.error = "cannot write " + BaseName(name);
+    paths::EnsureDirectory(destDir);
+    uint64_t doneBytes = 0;
+    for (const Wanted& w : wanted) {
+        if (progress && !progress(doneBytes, totalBytes, w.base)) {
+            out.cancelled = true;
             break;
         }
-        const bool ok = mz_zip_reader_extract_to_cfile(&zip, i, outFile, 0) != 0;
+        const std::wstring target = destDir + L"\\" + paths::ToWide(w.base);
+        FILE* outFile = nullptr;
+        if (_wfopen_s(&outFile, target.c_str(), L"wb") != 0 || !outFile) {
+            out.error = "cannot write " + w.base;
+            break;
+        }
+
+        struct WriteCtx {
+            FILE* file = nullptr;
+            uint64_t* done = nullptr;
+            uint64_t total = 0;
+            const std::string* base = nullptr;
+            const ExtractProgress* cb = nullptr;
+            bool writeErr = false;
+            bool cancelled = false;
+        } wctx{outFile, &doneBytes, totalBytes, &w.base, &progress, false, false};
+
+        auto writeCb = [](void* opaque, mz_uint64 /*fileOfs*/, const void* buf, size_t n) -> size_t {
+            auto* c = static_cast<WriteCtx*>(opaque);
+            const size_t written = fwrite(buf, 1, n, c->file);
+            if (written != n) {
+                c->writeErr = true;
+                return 0;
+            }
+            *c->done += written;
+            if (c->cb && *c->cb && !(*c->cb)(*c->done, c->total, *c->base)) {
+                c->cancelled = true;
+                return 0;
+            }
+            return written;
+        };
+
+        const bool ok = mz_zip_reader_extract_to_callback(&zip, w.index, writeCb, &wctx, 0) != 0;
         fclose(outFile);
-        if (!ok) {
+        if (wctx.cancelled) {
             DeleteFileW(target.c_str());
-            out.error = "extract failed: " + name;
+            out.cancelled = true;
+            break;
+        }
+        if (!ok || wctx.writeErr) {
+            DeleteFileW(target.c_str());
+            out.error = "extract failed: " + w.name;
             break;
         }
         out.files.push_back(target);
     }
 
+    if (progress && !out.cancelled && out.error.empty() && !out.files.empty())
+        progress(totalBytes, totalBytes, wanted.back().base);
+
     mz_zip_reader_end(&zip);
     fclose(in);
-    out.ok = out.error.empty() && !out.files.empty();
-    if (out.error.empty() && out.files.empty()) out.error = "zip contains no .msix/.appx package";
+    out.ok = !out.cancelled && out.error.empty() && !out.files.empty();
+    if (!out.cancelled && out.error.empty() && out.files.empty()) out.error = "zip contains no .msix/.appx package";
     XBV_LOG_INFO("zip: %zu package file(s) extracted%s%s", out.files.size(), out.error.empty() ? "" : ", error: ",
                  out.error.c_str());
     return out;

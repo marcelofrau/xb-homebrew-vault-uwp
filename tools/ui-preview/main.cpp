@@ -32,6 +32,7 @@ struct Scene {
     const char* file;
     std::vector<input::Action> script;  // one action per frame, then the UI settles
     int settle = 100;                    // frames to let animations finish (mid-animation shots use fewer)
+    const char* lang = "en";
 };
 
 bool ReadText(const std::wstring& path, std::string& out) {
@@ -111,27 +112,58 @@ svc::StoreSnapshot MakeSnapshot(const core::Catalog& cat) {
         ++emus;
     }
 
-    auto job = [&](int id, const char* title, svc::JobStage st, double prog, uint64_t done, uint64_t total, const char* msg) {
+    // Fake an unmatched sideloaded package too so Installed previews the generic placeholder banner + initials.
+    {
+        core::InstalledPackage custom;
+        custom.name = "DevMode.CustomTestApp";
+        custom.displayName = "Custom Dev Homebrew";
+        custom.familyName = "DevMode.CustomTestApp_preview0000";
+        custom.fullName = "DevMode.CustomTestApp_1.0.4.0_x64__preview0000";
+        custom.signature = core::SignatureKind::Developer;
+        custom.version = core::Version{1, 0, 4, 0};
+        s.installed.push_back(custom);
+    }
+
+    auto findItem = [&](const char* needle) -> const core::CatalogItem* {
+        for (const auto& it : cat.items)
+            if (_stricmp(it.title.c_str(), needle) == 0 || _stricmp(it.id.c_str(), needle) == 0) return &it;
+        for (const auto& it : cat.items)
+            if (it.title.find(needle) != std::string::npos) return &it;
+        return nullptr;
+    };
+    auto job = [&](int id, const char* title, svc::JobStage st, double stageProg, double overallProg, bool hasZip,
+                   uint64_t done, uint64_t total, uint64_t bps, const char* msg) {
         svc::Job j;
         j.id = id;
         j.title = title;
+        if (const auto* it = findItem(title)) {
+            j.itemId = it->id;
+            j.imageUrl = it->imageUrl;
+        }
         j.stage = st;
-        j.progress = prog;
+        j.progress = stageProg;
+        j.overallProgress = overallProg;
+        j.hasExtractStep = hasZip;
         j.bytesDone = done;
         j.bytesTotal = total;
+        j.speedBytesPerSec = bps;
         j.message = msg;
         s.jobs.push_back(j);
     };
-    job(1, "ScummVM", svc::JobStage::Done, 1.0, 0, 0, "Installed");
-    job(2, "Celeste Classic", svc::JobStage::Failed, 0.0, 0, 0, "Not enough space on the console (ERROR_DISK_FULL)");
-    job(3, "Ymir", svc::JobStage::Installing, 0.62, 0, 0, "Ymir_0.4.4.1440_x64.msix");
-    job(4, "Azahar", svc::JobStage::Downloading, 0.41, 61ull << 20, 148ull << 20, "Azahar_0.2126.2.1.msix");
-    job(5, "GZDoom", svc::JobStage::Cancelled, 0.0, 0, 0, "Cancelled");
+    job(1, "GZDoom", svc::JobStage::Cancelled, 0.0, 0.14, false, 0, 0, 0, "Cancelled");
+    job(2, "ScummVM", svc::JobStage::Done, 1.0, 1.0, true, 0, 0, 0, "Installed");
+    job(3, "Celeste Classic", svc::JobStage::Failed, 0.0, 0.0, false, 0, 0, 0,
+        "Not enough space on the console (ERROR_DISK_FULL)");
+    job(4, "Ymir", svc::JobStage::Installing, 0.62, 0.89, true, 0, 0, 0, "Ymir_0.4.4.1440_x64.msix");
+    job(5, "PPSSPP", svc::JobStage::Extracting, 0.64, 0.66, true, 48ull << 20, 75ull << 20, 0,
+        "PPSSPP_2.0.2_x64.msix");
+    job(6, "Azahar", svc::JobStage::Downloading, 0.41, 0.30, false, 61ull << 20, 148ull << 20, 18874368,
+        "Azahar_0.2126.2.1.msix");
 
     // A newer release of this app, so the update badge / Settings / About states show.
     s.self.state = svc::SelfUpdate::State::Available;
-    s.self.current = "0.1.0.0";
-    s.self.latest = "0.2.0.0";
+    s.self.current = "0.9.0.1";
+    s.self.latest = "0.9.1.0";
 
     // Fake USB scan results.
     s.scannedLocal = true;
@@ -198,8 +230,11 @@ int wmain(int argc, wchar_t** argv) {
     const ui::Fonts fonts = ui::LoadFonts(paths::ToUtf8(fontsDir), ui::theme::kFontBody);
     ImGui_ImplDX11_Init(dev.Get(), ctx.Get());
 
-    // Brand logo sits next to the fonts: <fontsDir>\\..\\Brand\\xbvault-logo.png
+    // Brand assets and locales sit next to the fonts (Assets/Brand and Assets/Lang).
+    ui::InitLanguages(fontsDir + L"\\..\\Lang");
     const std::string logoUrl = "file:" + paths::ToUtf8(fontsDir) + "\\..\\Brand\\xbvault-logo.png";
+    const std::string placeholderUrl = "file:" + paths::ToUtf8(fontsDir) + "\\..\\Brand\\placeholder-banner.jpg";
+    const std::string erLogoUrl = "file:" + paths::ToUtf8(fontsDir) + "\\..\\Brand\\emulation-revival-logo.png";
     gfx::TextureCache textures;
     textures.Init(dev.Get(), outDir + L"\\image-cache");
     svc::Store store;
@@ -218,21 +253,39 @@ int wmain(int argc, wchar_t** argv) {
     std::vector<A> details = browseEmus;
     details.push_back(A::Right);
     details.push_back(A::Accept);
+    std::vector<A> detailsLinks = details;
+    detailsLinks.push_back(A::Down);  // focus first link (Ko-fi · DanP142) inside Details
 
     const std::vector<Scene> scenes = {
         {"01-browse-featured.png", {}},
         {"02-browse-featured-row.png", {A::Down, A::Right}},
         {"03-browse-emulators.png", browseEmus},
         {"04-details.png", details},
-        {"05-installed.png", {A::NextBlade, A::Down}},
+        {"05-installed.png", {A::NextBlade, A::Right}},
         {"06-downloads.png", {A::NextBlade, A::NextBlade}},
         {"07-settings.png", {A::NextBlade, A::NextBlade, A::NextBlade}},
         {"08-about.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::NextBlade}},
-        {"09-install-url.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Right, A::Right, A::Down}},
-        {"10-install-usb.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Down, A::Accept, A::Down}},
-        {"11-installed-details.png", {A::NextBlade, A::Down, A::Menu}},
+        {"09-install-url.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Accept, A::Right, A::Right, A::Down}},
+        {"10-install-usb.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Accept, A::Down, A::Accept, A::Down}},
+        {"11-installed-details.png", {A::NextBlade, A::Right, A::Menu}},
         {"12-installed-confirm-uninstall.png", {A::NextBlade, A::Search}},
         {"13-blade-slide-midway.png", {A::NextBlade}, 9},
+        {"14-qr-link.png", {A::Secondary}},
+        {"15-browse-tabs.png", {A::Up, A::Right, A::Right}},
+        {"16-browse-search-keyboard.png", {A::Search}},
+        // Y opens search keyboard (cursor starts at 'q' row 1 col 0): type "mar" then submit via Menu.
+        {"17-browse-search-filtered.png",
+         {A::Search, A::Down, A::Down, A::Right, A::Right, A::Right, A::Right, A::Right, A::Right, A::Accept,
+          A::Up, A::Left, A::Left, A::Left, A::Left, A::Left, A::Left, A::Accept,
+          A::Up, A::Right, A::Right, A::Right, A::Accept, A::Menu}},
+        {"18-settings-appearance.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Accept}},
+        {"19-settings-system.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Down, A::Down, A::Accept}},
+        {"20-details-links.png", detailsLinks},
+        {"21-settings-pt-br.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Accept}, 100, "pt-BR"},
+        {"22-about-es.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::NextBlade}, 100, "es"},
+        {"23-settings-fr.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::Down, A::Accept}, 100, "fr"},
+        {"24-about-it.png", {A::NextBlade, A::NextBlade, A::NextBlade, A::NextBlade}, 100, "it"},
+        {"25-browse-de.png", {}, 100, "de"},
     };
 
     // Warm the image cache once (all art the scenes can show).
@@ -240,17 +293,23 @@ int wmain(int argc, wchar_t** argv) {
         ui::Shell warm;
         warm.Init(&store, &textures, fonts);
         warm.SetBrandLogo(logoUrl);
+        warm.SetPlaceholderArt(placeholderUrl);
+        warm.SetEmulationRevivalLogo(erLogoUrl);
         const double t0 = static_cast<double>(GetTickCount64()) / 1000.0;
         for (int frame = 0; frame < 600; ++frame) {
             io.DeltaTime = 1.0f / 60.0f;
-            for (const auto& it : catalog.items) textures.Get(it.imageUrl);
             textures.Get(logoUrl);
+            textures.Get(placeholderUrl);
+            textures.Get(erLogoUrl);
+            for (const auto& it : catalog.items) textures.Get(it.imageUrl);
             ImGui_ImplDX11_NewFrame();
             ImGui::NewFrame();
             warm.Frame(input::Actions{}, frame / 60.0, true);
             ImGui::Render();
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-            size_t pending = 0;
+            size_t pending = (textures.Get(logoUrl) == ImTextureID_Invalid && !textures.Failed(logoUrl)) ? 1 : 0;
+            pending += (textures.Get(placeholderUrl) == ImTextureID_Invalid && !textures.Failed(placeholderUrl)) ? 1 : 0;
+            pending += (textures.Get(erLogoUrl) == ImTextureID_Invalid && !textures.Failed(erLogoUrl)) ? 1 : 0;
             for (const auto& it : catalog.items)
                 if (textures.Get(it.imageUrl) == ImTextureID_Invalid && !textures.Failed(it.imageUrl)) ++pending;
             if (pending == 0) break;
@@ -263,9 +322,12 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     for (const Scene& sc : scenes) {
+        ui::SetLanguage(sc.lang ? sc.lang : "en");
         ui::Shell shell;
         shell.Init(&store, &textures, fonts);
         shell.SetBrandLogo(logoUrl);
+        shell.SetPlaceholderArt(placeholderUrl);
+        shell.SetEmulationRevivalLogo(erLogoUrl);
         const int settle = sc.settle;
         const int total = static_cast<int>(sc.script.size()) * 2 + settle;
         for (int frame = 0; frame <= total; ++frame) {

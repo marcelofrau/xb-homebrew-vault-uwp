@@ -9,8 +9,10 @@
 #include "Gfx/D3D11Context.h"
 #include "Gfx/TextureCache.h"
 #include "Input/Gamepad.h"
+#include "Platform/Audio.h"
 #include "Platform/Log.h"
 #include "Platform/Paths.h"
+#include "Platform/RestProbe.h"
 #include "Services/Store.h"
 #include "Ui/Fonts.h"
 #include "Ui/Shell.h"
@@ -45,7 +47,10 @@ struct App : implements<App, IFrameworkView> {
 
     void SetWindow(CoreWindow const& window) {
         m_window = window;
-        window.VisibilityChanged([this](auto&&, VisibilityChangedEventArgs const& e) { m_visible = e.Visible(); });
+        window.VisibilityChanged([this](auto&&, VisibilityChangedEventArgs const& e) {
+            m_visible = e.Visible();
+            m_audio.SetSuspended(!m_visible);
+        });
         window.Closed([this](auto&&, auto&&) { m_running = false; });
         // B must never navigate the app away; our UI owns "back".
         SystemNavigationManager::GetForCurrentView().BackRequested(
@@ -78,8 +83,30 @@ struct App : implements<App, IFrameworkView> {
         m_textures.Init(m_gfx.Device(), paths::LocalCache() + L"\\images");
         m_gamepad.Init();
         m_store.Start();
+        ui::InitLanguages(paths::InstalledLocation() + L"\\Assets\\Lang");
+        ui::SetLanguage(m_store.Snapshot()->settings.language);
+        m_audio.Init(m_store.Snapshot()->settings);
         m_shell.Init(&m_store, &m_textures, m_fonts);
+        m_shell.SetAudio(&m_audio);
         m_shell.SetBrandLogo("file:" + paths::ToUtf8(paths::InstalledLocation() + L"\\Assets\\Brand\\xbvault-logo.png"));
+        m_shell.SetPlaceholderArt("file:" +
+                                  paths::ToUtf8(paths::InstalledLocation() + L"\\Assets\\Brand\\placeholder-banner.jpg"));
+        m_shell.SetEmulationRevivalLogo(
+            "file:" + paths::ToUtf8(paths::InstalledLocation() + L"\\Assets\\Brand\\emulation-revival-logo.png"));
+        {
+            probe::Config pcfg;
+            pcfg.port = 8765;
+            pcfg.appVersion = XBV_VERSION_STRING;
+#if defined(_DEBUG)
+            pcfg.buildConfig = "Debug";
+#else
+            pcfg.buildConfig = "Release";
+#endif
+            pcfg.store = &m_store;
+            pcfg.textures = &m_textures;
+            pcfg.gfx = &m_gfx;
+            m_probe.Start(pcfg);
+        }
 
         LARGE_INTEGER freq{}, last{};
         QueryPerformanceFrequency(&freq);
@@ -105,7 +132,8 @@ struct App : implements<App, IFrameworkView> {
             io.DeltaTime = dt > 0.0f ? (std::min)(dt, 0.25f) : 1.0f / 60.0f;
 
             // The shell reads semantic actions; ImGui nav is fed too for stock widgets.
-            const input::Actions actions = m_gamepad.Poll(t - start, /*feedImGui=*/true);
+            input::Actions actions = m_gamepad.Poll(t - start, /*feedImGui=*/true);
+            m_probe.PumpBeforeFrame(m_shell, actions, t - start, m_gamepad.AnyConnected());
 
             ImGui_ImplDX11_NewFrame();
             ImGui::NewFrame();
@@ -115,11 +143,14 @@ struct App : implements<App, IFrameworkView> {
             const float clear[4] = {0.02f, 0.06f, 0.09f, 1.0f};
             m_gfx.BeginFrame(clear);
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+            m_probe.PumpAfterRender(m_gfx, m_shell);
             m_gfx.Present();  // vsync paces the loop at 60 Hz
         }
     }
 
     void Uninitialize() {
+        m_probe.Stop();
+        m_audio.Shutdown();
         m_store.Stop();
         m_textures.Shutdown();
         m_gamepad.Shutdown();
@@ -133,8 +164,14 @@ struct App : implements<App, IFrameworkView> {
 
 private:
     void OnActivated(CoreApplicationView const&, IActivatedEventArgs const&) { m_window.Activate(); }
-    void OnSuspending(IInspectable const&, SuspendingEventArgs const&) { XBV_LOG_INFO("suspending"); }
-    void OnResuming(IInspectable const&, IInspectable const&) { XBV_LOG_INFO("resuming"); }
+    void OnSuspending(IInspectable const&, SuspendingEventArgs const&) {
+        XBV_LOG_INFO("suspending");
+        m_audio.SetSuspended(true);
+    }
+    void OnResuming(IInspectable const&, IInspectable const&) {
+        XBV_LOG_INFO("resuming");
+        m_audio.SetSuspended(false);
+    }
 
     void InitImGui() {
         IMGUI_CHECKVERSION();
@@ -165,7 +202,9 @@ private:
     gfx::D3D11Context m_gfx;
     gfx::TextureCache m_textures;
     input::GamepadInput m_gamepad;
+    audio::Engine m_audio;
     svc::Store m_store;
+    probe::RestProbe m_probe;
     ui::Shell m_shell;
     ui::Fonts m_fonts;
 };

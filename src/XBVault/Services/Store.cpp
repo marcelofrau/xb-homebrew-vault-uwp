@@ -55,6 +55,7 @@ std::wstring CatalogStampPath() { return paths::LocalCache() + L"\\catalog.fetch
 std::wstring StagingRoot() { return paths::TempState() + L"\\staging"; }
 std::wstring OverridesCachePath() { return paths::LocalCache() + L"\\package-overrides.json"; }
 std::wstring OverridesStampPath() { return paths::LocalCache() + L"\\package-overrides.fetched"; }
+std::wstring SettingsPath() { return paths::LocalState() + L"\\settings.json"; }
 constexpr int64_t kOverridesTtlSeconds = 24 * 60 * 60;
 
 std::string FileNameOf(const std::wstring& path) { return paths::ToUtf8(path.substr(path.find_last_of(L"\\/") + 1)); }
@@ -133,6 +134,15 @@ void Store::Worker::Post(std::function<void()> task) {
 // ---------------------------------------------------------------- store
 
 void Store::Start() {
+    // Load persisted preferences immediately so audio/UI boot with the user's saved choices.
+    {
+        std::string raw;
+        if (ReadFile(SettingsPath(), raw)) {
+            core::AppSettings loaded = core::AppSettings::FromJson(raw);
+            Publish([&](StoreSnapshot& s) { s.settings = loaded; });
+            XBV_LOG_INFO("settings: loaded from LocalState\\settings.json");
+        }
+    }
     m_control.Start("control");
     m_jobs.Start("jobs");
     m_control.Post([this] {
@@ -142,6 +152,24 @@ void Store::Start() {
         DoCheckSelfUpdate();
     });
 }
+
+void Store::UpdateSettings(const core::AppSettings& next) {
+    core::AppSettings clamped = next;
+    clamped.Clamp();
+    Publish([&](StoreSnapshot& s) { s.settings = clamped; });
+    const std::string json = clamped.ToJson();
+    m_control.Post([json] {
+        paths::EnsureDirectory(paths::LocalState());
+        if (!WriteFileAtomic(SettingsPath(), json)) XBV_LOG_WARN("settings: failed to save LocalState\\settings.json");
+    });
+}
+
+void Store::ResetSettings() {
+    UpdateSettings(core::AppSettings{});
+    Toast("Settings restored to defaults");
+}
+
+void Store::Notify(const std::string& text) { Toast(text); }
 
 void Store::Stop() {
     m_jobs.Stop();
@@ -209,6 +237,7 @@ void Store::DoLoadCatalog(bool force) {
         if (core::ParseCatalog(cached, cat, err)) {
             Publish([&](StoreSnapshot& s) {
                 s.catalog = std::move(cat);
+                ++s.catalogSerial;
                 s.catalogStatus = CatalogStatus::Ready;
                 s.catalogFromCache = true;
                 s.catalogMessage.clear();
@@ -235,6 +264,7 @@ void Store::DoLoadCatalog(bool force) {
         XBV_LOG_INFO("catalog: %zu items from network", cat.items.size());
         Publish([&](StoreSnapshot& s) {
             s.catalog = std::move(cat);
+            ++s.catalogSerial;
             s.catalogStatus = CatalogStatus::Ready;
             s.catalogFromCache = false;
             s.catalogMessage.clear();
@@ -276,10 +306,15 @@ void Store::Install(const std::string& itemId) {
     const auto snap = Snapshot();
     if (snap->HasActiveJobFor(itemId)) return;
     std::string title = itemId;
+    std::string imageUrl;
     for (const auto& it : snap->catalog.items)
-        if (it.id == itemId) title = it.title;
+        if (it.id == itemId) {
+            title = it.title;
+            imageUrl = it.imageUrl;
+            break;
+        }
 
-    const int id = AddJob(itemId, title);
+    const int id = AddJob(itemId, title, imageUrl);
     m_jobs.Post([this, id, itemId] { DoInstall(id, itemId, {}, {}); });
 }
 
@@ -305,12 +340,13 @@ void Store::UpdateJob(int jobId, const std::function<void(Job&)>& mutate, bool t
     });
 }
 
-int Store::AddJob(const std::string& itemId, const std::string& title, bool selfUpdate) {
+int Store::AddJob(const std::string& itemId, const std::string& title, const std::string& imageUrl, bool selfUpdate) {
     const int id = m_nextJobId++;
     Job j;
     j.id = id;
     j.itemId = itemId;
     j.title = title;
+    j.imageUrl = imageUrl;
     j.selfUpdate = selfUpdate;
     Publish([&](StoreSnapshot& s) { s.jobs.push_back(j); });
     return id;
@@ -355,6 +391,11 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
         UpdateJob(jobId, [&](Job& j) {
             j.stage = stage;
             j.message = why;
+            j.speedBytesPerSec = 0;
+            if (stage == JobStage::Done) {
+                j.progress = 1.0;
+                j.overallProgress = 1.0;
+            }
         });
         paths::RemoveTree(staging);
     };
@@ -365,17 +406,65 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
         return true;
     };
 
+    // Overall pipeline weights so overallProgress increases smoothly across stages:
+    //   Network + zip:   Resolve 0..5%, Download 5..55%, Extract 55..72%, Install 72..100%
+    //   Network direct:  Resolve 0..5%, Download 5..65%, Install 65..100%
+    //   Local + zip:     Extract 0..35%, Install 35..100%
+    //   Local direct:    Install 0..100%
+    const bool isLocal = !localFile.empty();
+    bool hasZip = false;
+    auto overallFor = [&](JobStage st, double stageP) -> double {
+        stageP = (std::clamp)(stageP, 0.0, 1.0);
+        if (isLocal) {
+            if (hasZip) {
+                if (st == JobStage::Extracting) return 0.35 * stageP;
+                if (st == JobStage::Installing) return 0.35 + 0.65 * stageP;
+            } else {
+                if (st == JobStage::Installing) return stageP;
+            }
+            return stageP;
+        }
+        if (st == JobStage::Resolving) return 0.05 * stageP;
+        if (hasZip) {
+            if (st == JobStage::Downloading) return 0.05 + 0.50 * stageP;
+            if (st == JobStage::Extracting) return 0.55 + 0.17 * stageP;
+            if (st == JobStage::Installing) return 0.72 + 0.28 * stageP;
+        } else {
+            if (st == JobStage::Downloading) return 0.05 + 0.60 * stageP;
+            if (st == JobStage::Installing) return 0.65 + 0.35 * stageP;
+        }
+        return stageP;
+    };
+
     // 0) Space guard before touching the disk (0x80070070 aborts mid-install otherwise).
     const uint64_t freeBytes = paths::FreeBytes(paths::TempState());
     if (freeBytes && freeBytes < kMinFreeBytes) return fail(pkg::HintFor(static_cast<int32_t>(0x80070070)));
 
+    // Capture catalog fallback URLs (releaseNotesUrl / sourceCodeUrl) in case a
+    // catalog download link points to a setup/helper zip without a .msix/.appx.
+    std::string fallbackReleaseNotesUrl, fallbackSourceCodeUrl;
+    if (!itemId.empty()) {
+        const auto snap = Snapshot();
+        for (const auto& it : snap->catalog.items)
+            if (it.id == itemId) {
+                fallbackReleaseNotesUrl = it.releaseNotesUrl;
+                fallbackSourceCodeUrl = it.sourceCodeUrl;
+                break;
+            }
+    }
+
     // 1) Resolve.
     std::vector<core::ReleaseAsset> toFetch;
     std::vector<std::wstring> localFiles;
-    if (!localFile.empty()) {
+    if (isLocal) {
         localFiles.push_back(localFile);
     } else {
-        UpdateJob(jobId, [](Job& j) { j.stage = JobStage::Resolving; });
+        UpdateJob(jobId, [&](Job& j) {
+            j.stage = JobStage::Resolving;
+            j.progress = 0.25;
+            j.overallProgress = overallFor(JobStage::Resolving, 0.25);
+            j.message = "Checking release assets...";
+        });
         Resolved res;
         if (!itemId.empty()) {
             const auto snap = Snapshot();
@@ -393,44 +482,170 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
     }
     if (cancelled()) return;
 
-    // 2) Download into TempState\staging\<job>\.
-    paths::EnsureDirectory(staging);
-    for (const auto& asset : toFetch) {
-        UpdateJob(jobId, [&](Job& j) {
-            j.stage = JobStage::Downloading;
-            j.message = asset.name;
-            j.progress = 0;
-        });
-        const std::wstring dest = staging + L"\\" + paths::ToWide(asset.name);
-        const net::Response r = net::DownloadToFile(asset.url, dest, [&](uint64_t done, uint64_t total) {
-            UpdateJob(jobId, [&](Job& j) {
-                j.bytesDone = done;
-                j.bytesTotal = total;
-                j.progress = total ? static_cast<double>(done) / static_cast<double>(total) : 0.0;
-            }, /*throttle=*/true);
-            return !IsCancelled(jobId);
-        });
-        if (cancelled()) return;
-        if (!r.ok) return fail("download failed: " + r.error);
-        localFiles.push_back(dest);
-    }
-
-    // 3) Unzip release archives; keep only installable files.
+    // 2 + 3) Download & extract. If a downloaded archive turns out to be a PC setup/data
+    //        zip (like GameVault-Setup.zip) with no .msix/.appx inside, fall back once to
+    //        the parent GitHub release so we pick the real Xbox package next to it.
     std::vector<std::wstring> packages;
-    for (const auto& f : localFiles) {
-        if (core::KindFromFileName(FileNameOf(f)) == core::PackageKind::Zip) {
-            UpdateJob(jobId, [](Job& j) {
-                j.stage = JobStage::Extracting;
-                j.progress = 0;
-            });
-            zip::Extracted ex = zip::ExtractPackages(f, staging + L"\\unzipped");
-            if (!ex.ok) return fail(ex.error);
-            for (auto& p : ex.files) packages.push_back(std::move(p));
-        } else {
-            packages.push_back(f);
+    std::set<std::string> triedUrls;
+    bool triedReleaseFallback = false;
+
+    for (;;) {
+        hasZip = std::any_of(toFetch.begin(), toFetch.end(),
+                             [](const core::ReleaseAsset& a) {
+                                 return core::KindFromFileName(a.name) == core::PackageKind::Zip;
+                             }) ||
+                 std::any_of(localFiles.begin(), localFiles.end(), [](const std::wstring& f) {
+                     return core::KindFromFileName(FileNameOf(f)) == core::PackageKind::Zip;
+                 });
+        UpdateJob(jobId, [&](Job& j) { j.hasExtractStep = hasZip; });
+
+        // 2) Download into TempState\staging\<job>\.
+        if (!toFetch.empty()) {
+            paths::EnsureDirectory(staging);
+            const size_t totalAssets = toFetch.size();
+            for (size_t idx = 0; idx < totalAssets; ++idx) {
+                const auto& asset = toFetch[idx];
+                triedUrls.insert(asset.url);
+                std::string label = asset.name;
+                if (totalAssets > 1)
+                    label += " (" + std::to_string(idx + 1) + "/" + std::to_string(totalAssets) + ")";
+                UpdateJob(jobId, [&](Job& j) {
+                    j.stage = JobStage::Downloading;
+                    j.message = label;
+                    j.progress = 0.0;
+                    j.bytesDone = 0;
+                    j.bytesTotal = asset.size;
+                    j.speedBytesPerSec = 0;
+                    j.overallProgress = overallFor(JobStage::Downloading,
+                                                   static_cast<double>(idx) / static_cast<double>(totalAssets));
+                });
+
+                const auto dlStart = std::chrono::steady_clock::now();
+                auto prevTick = dlStart;
+                uint64_t prevBytes = 0;
+                double smoothBps = 0.0;
+
+                const std::wstring dest = staging + L"\\" + paths::ToWide(asset.name);
+                const net::Response r = net::DownloadToFile(asset.url, dest, [&](uint64_t done, uint64_t total) {
+                    const auto now = std::chrono::steady_clock::now();
+                    const double dt = std::chrono::duration<double>(now - prevTick).count();
+                    if (dt >= 0.15) {
+                        const double inst = static_cast<double>(done - prevBytes) / dt;
+                        smoothBps = smoothBps > 0.0 ? (smoothBps * 0.65 + inst * 0.35) : inst;
+                        prevTick = now;
+                        prevBytes = done;
+                    }
+                    const double fileP = total ? static_cast<double>(done) / static_cast<double>(total) : 0.0;
+                    const double allDlP = (static_cast<double>(idx) + fileP) / static_cast<double>(totalAssets);
+                    UpdateJob(
+                        jobId,
+                        [&](Job& j) {
+                            j.bytesDone = done;
+                            j.bytesTotal = total;
+                            j.progress = fileP;
+                            j.speedBytesPerSec = static_cast<uint64_t>(smoothBps > 0.0 ? smoothBps : 0.0);
+                            j.overallProgress = overallFor(JobStage::Downloading, allDlP);
+                        },
+                        /*throttle=*/true);
+                    return !IsCancelled(jobId);
+                });
+                if (cancelled()) return;
+                if (!r.ok) return fail("download failed: " + r.error);
+                localFiles.push_back(dest);
+            }
         }
+
+        // 3) Unzip release archives; keep only installable files.
+        packages.clear();
+        std::string lastZipError;
+        size_t zipCount = 0;
+        for (const auto& f : localFiles)
+            if (core::KindFromFileName(FileNameOf(f)) == core::PackageKind::Zip) ++zipCount;
+        size_t zipDone = 0;
+
+        for (const auto& f : localFiles) {
+            if (core::KindFromFileName(FileNameOf(f)) == core::PackageKind::Zip) {
+                UpdateJob(jobId, [&](Job& j) {
+                    j.stage = JobStage::Extracting;
+                    j.progress = 0.0;
+                    j.bytesDone = 0;
+                    j.bytesTotal = 0;
+                    j.speedBytesPerSec = 0;
+                    j.message = FileNameOf(f);
+                    j.overallProgress = overallFor(JobStage::Extracting,
+                                                   static_cast<double>(zipDone) / static_cast<double>(zipCount));
+                });
+                zip::Extracted ex = zip::ExtractPackages(
+                    f, staging + L"\\unzipped",
+                    [&](uint64_t done, uint64_t total, const std::string& entryName) {
+                        const double zp = total ? static_cast<double>(done) / static_cast<double>(total) : 0.0;
+                        const double allZp = (static_cast<double>(zipDone) + zp) / static_cast<double>(zipCount);
+                        UpdateJob(
+                            jobId,
+                            [&](Job& j) {
+                                j.bytesDone = done;
+                                j.bytesTotal = total;
+                                j.progress = zp;
+                                j.message = entryName;
+                                j.overallProgress = overallFor(JobStage::Extracting, allZp);
+                            },
+                            /*throttle=*/true);
+                        return !IsCancelled(jobId);
+                    });
+                if (ex.cancelled || cancelled()) return;
+                if (ex.ok) {
+                    for (auto& p : ex.files) packages.push_back(std::move(p));
+                } else {
+                    lastZipError = ex.error;
+                }
+                ++zipDone;
+            } else {
+                packages.push_back(f);
+            }
+        }
+        if (cancelled()) return;
+
+        // Check if we have a main installable package.
+        std::vector<core::ReleaseAsset> probeAssets;
+        for (const auto& p : packages) probeAssets.push_back({FileNameOf(p), paths::ToUtf8(p), 0});
+        if (core::SelectBestAsset(probeAssets).has_value()) break;
+
+        // No installable package inside the downloaded zip(s): try the sibling GitHub release once!
+        if (!triedReleaseFallback && !isLocal) {
+            triedReleaseFallback = true;
+            std::vector<std::string> candidates;
+            for (const auto& a : toFetch)
+                if (auto ghRel = GitHubReleaseUrlFromAsset(a.url)) candidates.push_back(*ghRel);
+            if (!fallbackReleaseNotesUrl.empty()) candidates.push_back(fallbackReleaseNotesUrl);
+            if (!fallbackSourceCodeUrl.empty()) candidates.push_back(fallbackSourceCodeUrl);
+
+            Resolved alt;
+            for (const auto& cand : candidates) {
+                UpdateJob(jobId, [&](Job& j) {
+                    j.stage = JobStage::Resolving;
+                    j.progress = 0.6;
+                    j.speedBytesPerSec = 0;
+                    j.message = "Archive had no package; checking GitHub release...";
+                });
+                alt = ResolveGitHubRelease(cand, triedUrls);
+                if (alt.ok) {
+                    XBV_LOG_INFO("job %d: zip had no package; switching to GitHub release asset %s", jobId,
+                                 alt.main.name.c_str());
+                    break;
+                }
+            }
+            if (alt.ok) {
+                toFetch.clear();
+                localFiles.clear();
+                paths::RemoveTree(staging);
+                toFetch.push_back(std::move(alt.main));
+                for (auto& d : alt.dependencies) toFetch.push_back(std::move(d));
+                continue;
+            }
+        }
+
+        return fail(lastZipError.empty() ? "no installable package found" : lastZipError);
     }
-    if (cancelled()) return;
 
     // 4) Split main package vs dependencies with the same scorer as the desktop app.
     std::vector<core::ReleaseAsset> asAssets;
@@ -457,13 +672,27 @@ void Store::DoInstall(int jobId, std::string itemId, std::string url, std::wstri
     // 6) Install.
     UpdateJob(jobId, [&](Job& j) {
         j.stage = JobStage::Installing;
-        j.progress = 0;
+        j.progress = 0.0;
+        j.bytesDone = 0;
+        j.bytesTotal = 0;
+        j.speedBytesPerSec = 0;
+        j.overallProgress = overallFor(JobStage::Installing, 0.0);
         j.message = identity && !identity->displayName.empty() ? identity->displayName + "  v" + identity->version.ToString()
                                                                 : main->name;
     });
     auto install = [&](const std::wstring& path) {
-        return pkg::Install(path, deps, [&](double p) { UpdateJob(jobId, [&](Job& j) { j.progress = p; }, /*throttle=*/true); },
-                            isSelf ? pkg::InstallMode::DeferIfInUse : pkg::InstallMode::ForceShutdown);
+        return pkg::Install(
+            path, deps,
+            [&](double p) {
+                UpdateJob(
+                    jobId,
+                    [&](Job& j) {
+                        j.progress = p;
+                        j.overallProgress = overallFor(JobStage::Installing, p);
+                    },
+                    /*throttle=*/true);
+            },
+            isSelf ? pkg::InstallMode::DeferIfInUse : pkg::InstallMode::ForceShutdown);
     };
     pkg::Result r = install(mainPath);
 
@@ -586,7 +815,7 @@ void Store::InstallSelfUpdate() {
     const auto snap = Snapshot();
     if (snap->self.state != SelfUpdate::State::Available) return;
     const std::string url = std::string("https://github.com/") + kSelfRepo + "/releases/latest";
-    const int id = AddJob({}, "XB Homebrew Vault " + snap->self.latest, /*selfUpdate=*/true);
+    const int id = AddJob({}, "XB Homebrew Vault " + snap->self.latest, {}, /*selfUpdate=*/true);
     m_jobs.Post([this, id, url] { DoInstall(id, {}, url, {}); });
 }
 

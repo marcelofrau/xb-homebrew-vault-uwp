@@ -55,6 +55,8 @@ const std::string* Find(const std::unordered_map<std::string, std::string>& m, s
 
 const std::string* Overrides::CatalogIdForFamilyName(std::string_view pfn) const { return Find(byFamilyName, pfn); }
 const std::string* Overrides::CatalogIdForName(std::string_view name) const { return Find(byName, name); }
+const std::string* Overrides::ImageUrlForFamilyName(std::string_view pfn) const { return Find(imageByFamilyName, pfn); }
+const std::string* Overrides::ImageUrlForName(std::string_view name) const { return Find(imageByName, name); }
 
 const std::string* Overrides::PackageVersionFor(std::string_view catalogId, std::string_view catalogVersion) const {
     auto it = versions.find(VersionKey(catalogId, catalogVersion));

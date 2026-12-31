@@ -8,6 +8,7 @@
 #include "Core/Catalog.h"
 #include "Core/Installed.h"
 #include "Core/Overrides.h"
+#include "Core/Settings.h"
 #include "Platform/LocalFiles.h"
 
 #include <set>
@@ -29,11 +30,15 @@ inline bool IsFinished(JobStage s) { return s == JobStage::Done || s == JobStage
 
 struct Job {
     int id = 0;
-    std::string itemId;  // empty for install-from-URL / install-from-file
+    std::string itemId;    // empty for install-from-URL / install-from-file
     std::string title;
+    std::string imageUrl;  // catalog artwork thumbnail (when available)
     JobStage stage = JobStage::Queued;
-    double progress = 0.0;  // 0..1 within the current stage
+    double progress = 0.0;         // 0..1 within the current stage
+    double overallProgress = 0.0;  // 0..1 across the full install pipeline
+    bool hasExtractStep = false;   // true when the download includes a .zip archive
     uint64_t bytesDone = 0, bytesTotal = 0;
+    uint64_t speedBytesPerSec = 0;
     std::string message;
     bool selfUpdate = false;  // installing a newer XB Homebrew Vault
 };
@@ -54,6 +59,7 @@ struct SelfUpdate {
 
 struct StoreSnapshot {
     core::Catalog catalog;
+    uint64_t catalogSerial = 0;  // incremented whenever catalog contents change
     CatalogStatus catalogStatus = CatalogStatus::Loading;
     bool catalogFromCache = false;
     std::string catalogMessage;
@@ -71,6 +77,7 @@ struct StoreSnapshot {
     bool scannedLocal = false;
     std::vector<files::LocalFile> localPackages;
     uint64_t stagingFreeBytes = 0;
+    core::AppSettings settings;
     std::string toast;  // last user-facing notice
     uint64_t toastSerial = 0;
 
@@ -101,6 +108,9 @@ public:
     void CheckSelfUpdate();
     void InstallSelfUpdate();
     void ScanLocalPackages();
+    void UpdateSettings(const core::AppSettings& next);
+    void ResetSettings();
+    void Notify(const std::string& text);
 
     // tools/ui-preview only: show a canned snapshot without starting the workers.
     void InjectSnapshotForPreview(StoreSnapshot snap);
@@ -130,7 +140,8 @@ private:
     void DoLoadOverrides();
     void DoCheckSelfUpdate();
     bool IsCancelled(int jobId);
-    int AddJob(const std::string& itemId, const std::string& title, bool selfUpdate = false);
+    int AddJob(const std::string& itemId, const std::string& title, const std::string& imageUrl = {},
+               bool selfUpdate = false);
     void UpdateJob(int jobId, const std::function<void(Job&)>& mutate, bool throttle = false);
 
     mutable std::mutex m_snapMutex;

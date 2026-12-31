@@ -27,8 +27,8 @@ struct IdentityAlias {
 struct Overrides {
     std::unordered_map<std::string, std::string> byFamilyName;  // PFN (no _publisherId) -> catalogId
     std::unordered_map<std::string, std::string> byName;        // package name -> catalogId
-    std::unordered_map<std::string, std::string> imageByFamilyName;  // parsed, unused
-    std::unordered_map<std::string, std::string> imageByName;        // parsed, unused
+    std::unordered_map<std::string, std::string> imageByFamilyName;  // PFN (no _publisherId) -> imageUrl
+    std::unordered_map<std::string, std::string> imageByName;        // package name -> imageUrl
     // key: lower(catalogId) + '\n' + catalogVersion  ->  packageVersion
     std::unordered_map<std::string, std::string> versions;
     std::unordered_map<std::string, IdentityAlias> aliasByFamilyName;
@@ -39,6 +39,8 @@ struct Overrides {
     // Each returns nullptr / empty when there is no entry. Inputs are matched case-insensitively.
     const std::string* CatalogIdForFamilyName(std::string_view pfnWithoutPublisher) const;
     const std::string* CatalogIdForName(std::string_view packageName) const;
+    const std::string* ImageUrlForFamilyName(std::string_view pfnWithoutPublisher) const;
+    const std::string* ImageUrlForName(std::string_view packageName) const;
     const IdentityAlias* FindAlias(std::string_view familyName, std::string_view packageName) const;
     const std::string* PackageVersionFor(std::string_view catalogId, std::string_view catalogVersion) const;
 };

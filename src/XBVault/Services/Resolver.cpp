@@ -233,23 +233,27 @@ bool FetchReleaseAssets(const GitHubRef& ref, Assets& out, std::string& error) {
 }
 
 // port of UrlResolverService.cs:152-174 (ResolveGitHubReleaseAsync)
-Resolved FromGitHub(const GitHubRef& ref) {
+Resolved FromGitHub(const GitHubRef& ref, const std::set<std::string>& excludeUrls = {}) {
     const std::string label = ref.owner + "/" + ref.repo + "@" + (ref.tag.empty() ? "latest" : ref.tag);
     Assets assets;
     std::string error;
     if (!FetchReleaseAssets(ref, assets, error)) return Fail(error);
     if (assets.empty()) return Fail("GitHub release '" + label + "' has no downloadable assets.");
-    auto best = core::SelectBestAsset(assets);
+    Assets filtered;
+    for (auto& a : assets)
+        if (!excludeUrls.count(a.url)) filtered.push_back(std::move(a));
+    if (filtered.empty()) return Fail("GitHub release '" + label + "' has no other downloadable assets.");
+    auto best = core::SelectBestAsset(filtered);
     if (!best) {
         std::string names;
-        for (size_t i = 0; i < assets.size() && i < 5; ++i) names += (i ? ", " : "") + assets[i].name;
+        for (size_t i = 0; i < filtered.size() && i < 5; ++i) names += (i ? ", " : "") + filtered[i].name;
         return Fail("No Xbox/UWP package (.msix, .appx, .msixbundle, .appxbundle, or .zip) found in GitHub release '" +
                     label + "' (found: " + names + ").");
     }
     Resolved r;
     r.ok = true;
     r.main = *best;
-    for (auto& dep : core::SelectDependencies(assets))
+    for (auto& dep : core::SelectDependencies(filtered))
         if (dep.url != r.main.url) r.dependencies.push_back(std::move(dep));
     return r;
 }
@@ -356,6 +360,37 @@ Resolved FromGeneric(const std::string& url) {
 }
 
 }  // namespace
+
+std::optional<std::string> GitHubReleaseUrlFromAsset(const std::string& url) {
+    const SplitUrl u = Split(url);
+    if (u.host != "github.com" && u.host != "www.github.com") return std::nullopt;
+    std::vector<std::string> seg;
+    size_t pos = 0;
+    while (pos <= u.path.size()) {
+        const size_t slash = u.path.find('/', pos);
+        std::string part = u.path.substr(pos, slash == std::string::npos ? std::string::npos : slash - pos);
+        if (!part.empty()) seg.push_back(Unescape(part));
+        if (slash == std::string::npos) break;
+        pos = slash + 1;
+    }
+    // /<owner>/<repo>/releases/download/<tag...>/<filename>
+    if (seg.size() < 6 || !EqualsNoCase(seg[2], "releases") || !EqualsNoCase(seg[3], "download")) return std::nullopt;
+    std::string tag;
+    for (size_t i = 4; i + 1 < seg.size(); ++i) tag += (i > 4 ? "/" : "") + seg[i];
+    if (tag.empty()) return std::nullopt;
+    return "https://github.com/" + Escape(seg[0]) + "/" + Escape(seg[1]) + "/releases/tag/" + tag;
+}
+
+Resolved ResolveGitHubRelease(const std::string& releaseOrRepoUrl, const std::set<std::string>& excludeUrls) {
+    try {
+        if (auto gh = ParseGitHubReleaseUrl(releaseOrRepoUrl)) return FromGitHub(*gh, excludeUrls);
+        return Fail("not a GitHub release URL");
+    } catch (const std::exception& e) {
+        return Fail(std::string("could not resolve GitHub release: ") + e.what());
+    } catch (...) {
+        return Fail("could not resolve GitHub release");
+    }
+}
 
 std::string FileNameFromUrl(const std::string& url) {
     std::string path = url.substr(0, url.find_first_of("?#"));

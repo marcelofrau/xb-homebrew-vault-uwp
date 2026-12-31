@@ -23,7 +23,6 @@ struct InstalledPackage {
     bool isFramework = false;
     bool isResource = false;
     bool isDevelopmentMode = false;
-    std::wstring installedPath;
 
     // Homebrew = sideloaded, not a framework/resource, not Store/System signed.
     bool IsHomebrew() const;

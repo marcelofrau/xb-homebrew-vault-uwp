@@ -17,6 +17,8 @@ void Shutdown();
 
 void Write(std::string_view level, std::string_view message);
 std::string Format(const char* fmt, ...);
+// Returns the last `maxLines` log entries from the in-memory ring buffer.
+std::vector<std::string> Tail(size_t maxLines = 200);
 
 }  // namespace xbv::log
 

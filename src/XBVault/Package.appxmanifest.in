@@ -33,23 +33,27 @@
                           Description="On-console homebrew store for Xbox Dev Mode (Emulation Revival catalog)"
                           Square150x150Logo="Assets\Square150x150Logo.png"
                           Square44x44Logo="Assets\Square44x44Logo.png"
-                          BackgroundColor="#0A1A26">
+                          BackgroundColor="transparent">
         <uap:DefaultTile Square71x71Logo="Assets\Square71x71Logo.png"
                          Square310x310Logo="Assets\Square310x310Logo.png"
                          Wide310x150Logo="Assets\Wide310x150Logo.png" />
-        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#0A1A26" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#162916" />
       </uap:VisualElements>
     </Application>
   </Applications>
   <Capabilities>
     <!-- Catalog, GitHub API and release downloads. -->
     <Capability Name="internetClient" />
-    <!-- Install-from-URL pointing at a LAN server / NAS (M3). -->
+    <!-- Embedded REST diagnostic & remote-control probe server (port 8765). -->
+    <Capability Name="internetClientServer" />
+    <!-- Install-from-URL pointing at a LAN server / NAS (M3) + LAN probe server. -->
     <Capability Name="privateNetworkClientServer" />
     <!-- Install-from-USB (M3): .msix/.appx/.zip on E:\ etc. -->
     <uap:Capability Name="removableStorage" />
     <rescap:Capability Name="broadFileSystemAccess" />
     <!-- List / install / uninstall / launch packages (verified on retail Series X). -->
+    <uap:Capability Name="userAccountInformation" />
     <rescap:Capability Name="packageManagement" />
+    <rescap:Capability Name="packageQuery" />
   </Capabilities>
 </Package>

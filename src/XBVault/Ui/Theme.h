@@ -18,8 +18,8 @@ inline constexpr float kSafeY = 54.0f;
 // ---- fixed full-width bars; the blades live between them
 inline constexpr float kTopBarH = 108.0f;
 inline constexpr float kBottomBarH = 62.0f;  // half of the first version (maintainer)
-inline constexpr float kBladePad = 23.0f;  // container padding: 0 1.2% (reference)
-inline constexpr float kFontBladeLabel = 38.0f;  // clamp(17px, 2.35vw, 39px) at 1920 px
+inline constexpr float kBladePad = 0.0f;     // outer curved blades bleed flush to the screen edges
+inline constexpr float kFontBladeLabel = 30.0f;
 
 // ---- tiles / cards
 inline constexpr float kTileW = 300.0f;
@@ -50,16 +50,16 @@ inline constexpr ImU32 kWarning = IM_COL32(243, 156, 18, 255);
 inline constexpr ImU32 kDanger = IM_COL32(231, 76, 60, 255);
 inline constexpr ImU32 kAccent = IM_COL32(93, 194, 30, 255);  // primary button green
 
-// Blade palettes {color, light, mid, dark, ink}, in blade order. Browse and
-// Installed reuse the reference's "games" and "marketplace" palettes verbatim
-// (blades-dashboard.vercel.app); the other three keep its color and derive the
-// rest the same way (light/mid lighter, dark/ink darker).
+// Modern jewel-tone blade palettes {color, light, mid, dark, ink}:
+//   color / light : vibrant curved blade rail & highlight rim
+//   mid   / dark  : deep rich page gradient (top -> bottom)
+//   ink           : high-contrast light text on the dark-tinted page
 inline constexpr ImU32 kPal[5][5] = {
-    {IM_COL32(0x43, 0x89, 0x24, 255), IM_COL32(0xc1, 0xeb, 0x8d, 255), IM_COL32(0x85, 0xc6, 0x4f, 255), IM_COL32(0x23, 0x55, 0x1a, 255), IM_COL32(0x21, 0x39, 0x14, 255)},  // Browse (green)
-    {IM_COL32(0xc1, 0x6a, 0x25, 255), IM_COL32(0xff, 0xd0, 0x8a, 255), IM_COL32(0xe9, 0x97, 0x44, 255), IM_COL32(0x88, 0x42, 0x13, 255), IM_COL32(0x40, 0x25, 0x0c, 255)},  // Installed (orange)
-    {IM_COL32(0x28, 0x69, 0xbd, 255), IM_COL32(0xa9, 0xd2, 0xff, 255), IM_COL32(0x5b, 0x97, 0xdd, 255), IM_COL32(0x15, 0x3e, 0x78, 255), IM_COL32(0x0c, 0x22, 0x40, 255)},  // Downloads (blue)
-    {IM_COL32(0x67, 0x51, 0xb1, 255), IM_COL32(0xd6, 0xca, 0xff, 255), IM_COL32(0x93, 0x7e, 0xd8, 255), IM_COL32(0x3b, 0x2b, 0x75, 255), IM_COL32(0x1e, 0x15, 0x40, 255)},  // Settings (purple)
-    {IM_COL32(0xcb, 0x84, 0x1e, 255), IM_COL32(0xff, 0xdc, 0x91, 255), IM_COL32(0xe8, 0xa8, 0x48, 255), IM_COL32(0x87, 0x52, 0x0f, 255), IM_COL32(0x3f, 0x27, 0x06, 255)},  // About (amber)
+    {IM_COL32(0x3E, 0xA6, 0x2F, 255), IM_COL32(0x8C, 0xE8, 0x6B, 255), IM_COL32(0x1B, 0x47, 0x21, 255), IM_COL32(0x0D, 0x24, 0x11, 255), IM_COL32(0xF2, 0xF8, 0xF2, 255)},  // Browse (green)
+    {IM_COL32(0xDE, 0x7A, 0x22, 255), IM_COL32(0xFF, 0xB9, 0x66, 255), IM_COL32(0x4E, 0x2B, 0x12, 255), IM_COL32(0x28, 0x14, 0x08, 255), IM_COL32(0xFA, 0xF5, 0xF0, 255)},  // Installed (orange)
+    {IM_COL32(0x2B, 0x7A, 0xD4, 255), IM_COL32(0x7C, 0xC0, 0xFF, 255), IM_COL32(0x16, 0x37, 0x60, 255), IM_COL32(0x0B, 0x1D, 0x36, 255), IM_COL32(0xF2, 0xF7, 0xFC, 255)},  // Downloads (blue)
+    {IM_COL32(0x7D, 0x52, 0xC8, 255), IM_COL32(0xBF, 0xA2, 0xFF, 255), IM_COL32(0x31, 0x20, 0x54, 255), IM_COL32(0x19, 0x10, 0x2E, 255), IM_COL32(0xF6, 0xF3, 0xFC, 255)},  // Settings (purple)
+    {IM_COL32(0x23, 0x94, 0x8B, 255), IM_COL32(0x6E, 0xE6, 0xDB, 255), IM_COL32(0x13, 0x41, 0x42, 255), IM_COL32(0x09, 0x22, 0x24, 255), IM_COL32(0xF0, 0xFA, 0xF9, 255)},  // About (teal)
 };
 inline constexpr ImU32 kBladeColors[] = {kPal[0][0], kPal[1][0], kPal[2][0], kPal[3][0], kPal[4][0]};
 

@@ -18,7 +18,7 @@
     <ApplicationType>Windows Store</ApplicationType>
     <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
     <AppContainerApplication>true</AppContainerApplication>
-    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformVersion Condition="'$(WindowsTargetPlatformVersion)' == ''">10.0.26100.0</WindowsTargetPlatformVersion>
     <WindowsTargetPlatformMinVersion>10.0.17763.0</WindowsTargetPlatformMinVersion>
     <MinimumVisualStudioVersion>17.0</MinimumVisualStudioVersion>
     <PreferredToolArchitecture>x64</PreferredToolArchitecture>
@@ -28,7 +28,7 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
-    <PlatformToolset>v145</PlatformToolset>
+    <PlatformToolset Condition="'$(PlatformToolset)' == ''">v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
     <UseDebugLibraries Condition="'$(Configuration)' == 'Debug'">true</UseDebugLibraries>
     <UseDebugLibraries Condition="'$(Configuration)' == 'Release'">false</UseDebugLibraries>
@@ -40,9 +40,9 @@
        Bump the 4th part (scripts/build.ps1 does) whenever capabilities change:
        Xbox only refreshes the AppContainer firewall rules on a new version. -->
   <PropertyGroup>
-    <XbvVersionPrefix>$([System.IO.File]::ReadAllText('$(RepoRoot)version.txt').Trim())</XbvVersionPrefix>
-    <XbvBuildNumber>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)build_number.txt').Trim())</XbvBuildNumber>
-    <XbvVersion>$(XbvVersionPrefix).$(XbvBuildNumber)</XbvVersion>
+    <XbvVersionPrefix Condition="'$(XbvVersionPrefix)' == ''">$([System.IO.File]::ReadAllText('$(RepoRoot)version.txt').Trim())</XbvVersionPrefix>
+    <XbvBuildNumber Condition="'$(XbvBuildNumber)' == ''">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)build_number.txt').Trim())</XbvBuildNumber>
+    <XbvVersion Condition="'$(XbvVersion)' == ''">$(XbvVersionPrefix).$(XbvBuildNumber)</XbvVersion>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -90,7 +90,7 @@
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
     </ClCompile>
     <Link>
-      <AdditionalDependencies>windowsapp.lib;d3d11.lib;dxgi.lib;windowscodecs.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>windowsapp.lib;d3d11.lib;dxgi.lib;windowscodecs.lib;ws2_32.lib;xaudio2.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <SubSystem>Windows</SubSystem>
       <!-- 1 MiB default stack is too small for some WinRT/regex paths (xbox-uwp-lab devmode-limitations.md:73). -->
       <StackReserveSize>8388608</StackReserveSize>
@@ -109,14 +109,18 @@
     <ClInclude Include="Core\Catalog.h" />
     <ClInclude Include="Core\Installed.h" />
     <ClInclude Include="Core\Overrides.h" />
+    <ClInclude Include="Core\QrCode.h" />
+    <ClInclude Include="Core\Settings.h" />
     <ClInclude Include="Core\Version.h" />
     <ClInclude Include="Gfx\D3D11Context.h" />
     <ClInclude Include="Gfx\TextureCache.h" />
     <ClInclude Include="Input\Gamepad.h" />
+    <ClInclude Include="Platform\Audio.h" />
     <ClInclude Include="Platform\Http.h" />
     <ClInclude Include="Platform\Log.h" />
     <ClInclude Include="Platform\PackageService.h" />
     <ClInclude Include="Platform\Paths.h" />
+    <ClInclude Include="Platform\RestProbe.h" />
     <ClInclude Include="Platform\Zip.h" />
     <ClInclude Include="Services\Resolver.h" />
     <ClInclude Include="Services\Store.h" />
@@ -127,6 +131,7 @@
     <ClInclude Include="Ui\Shell.h" />
     <ClInclude Include="Ui\Strings.h" />
     <ClInclude Include="Ui\Theme.h" />
+    <ClInclude Include="Ui\Xbox3D.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="pch.cpp"><PrecompiledHeader>Create</PrecompiledHeader></ClCompile>
@@ -138,14 +143,18 @@
     <ClCompile Include="Core\Catalog.cpp" />
     <ClCompile Include="Core\Installed.cpp" />
     <ClCompile Include="Core\Overrides.cpp" />
+    <ClCompile Include="Core\QrCode.cpp" />
+    <ClCompile Include="Core\Settings.cpp" />
     <ClCompile Include="Core\Version.cpp" />
     <ClCompile Include="Gfx\D3D11Context.cpp" />
     <ClCompile Include="Gfx\TextureCache.cpp" />
     <ClCompile Include="Input\Gamepad.cpp" />
+    <ClCompile Include="Platform\Audio.cpp" />
     <ClCompile Include="Platform\Http.cpp" />
     <ClCompile Include="Platform\Log.cpp" />
     <ClCompile Include="Platform\PackageService.cpp" />
     <ClCompile Include="Platform\Paths.cpp" />
+    <ClCompile Include="Platform\RestProbe.cpp" />
     <ClCompile Include="Platform\Zip.cpp" />
     <ClCompile Include="Services\Resolver.cpp" />
     <ClCompile Include="Services\Store.cpp" />
@@ -156,6 +165,7 @@
     <ClCompile Include="Ui\Shell.cpp" />
     <ClCompile Include="Ui\Strings.cpp" />
     <ClCompile Include="Ui\Views.cpp" />
+    <ClCompile Include="Ui\Xbox3D.cpp" />
   </ItemGroup>
 
   <!-- Vendored third-party code (see third_party/README.md): no PCH, warnings off. -->
@@ -179,11 +189,29 @@
     <AppxManifest Include="$(IntDir)Package.appxmanifest"><SubType>Designer</SubType></AppxManifest>
     <Image Include="Assets\*.png"><DeploymentContent>true</DeploymentContent></Image>
     <Image Include="Assets\Brand\*.png"><DeploymentContent>true</DeploymentContent></Image>
+    <Image Include="Assets\Brand\*.jpg"><DeploymentContent>true</DeploymentContent></Image>
     <None Include="Assets\Fonts\*.ttf"><DeploymentContent>true</DeploymentContent></None>
     <None Include="Assets\Fonts\licenses\*.txt"><DeploymentContent>true</DeploymentContent></None>
+    <None Include="Assets\Lang\*.json"><DeploymentContent>true</DeploymentContent></None>
   </ItemGroup>
 
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+
+  <!-- Auto-increment build_number.txt on every real build (Visual Studio Build/Deploy/F5
+       and scripts/build.ps1). Skipped during IDE design-time/IntelliSense builds, CI,
+       or when /p:XbvAutoBump=false is passed explicitly. -->
+  <Target Name="XbvAutoBumpBuildNumber"
+          BeforeTargets="XbvGenerateManifest"
+          Condition="'$(XbvAutoBump)' != 'false' and '$(DesignTimeBuild)' != 'true' and '$(GITHUB_ACTIONS)' != 'true'">
+    <PropertyGroup>
+      <_XbvBuildNumFile>$(MSBuildThisFileDirectory)build_number.txt</_XbvBuildNumFile>
+      <_XbvCurrentBuild>$([System.IO.File]::ReadAllText('$(_XbvBuildNumFile)').Trim())</_XbvCurrentBuild>
+      <XbvBuildNumber>$([MSBuild]::Add($(_XbvCurrentBuild), 1))</XbvBuildNumber>
+      <XbvVersion>$(XbvVersionPrefix).$(XbvBuildNumber)</XbvVersion>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_XbvBuildNumFile)" Lines="$(XbvBuildNumber)" Overwrite="true" Encoding="ASCII" />
+    <Message Importance="high" Text="XBVault auto-bumped build number: $(_XbvCurrentBuild) -> $(XbvBuildNumber) ($(XbvVersion))" />
+  </Target>
 
   <!-- Generates Package.appxmanifest and xbv_version.g.h from the version files
        before anything reads them. WriteOnlyWhenDifferent keeps incremental builds fast:
@@ -196,5 +224,10 @@
     <WriteLinesToFile File="$(IntDir)Package.appxmanifest" Lines="$([MSBuild]::Escape($(_XbvManifest)))" Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="utf-8" />
     <WriteLinesToFile File="$(IntDir)generated\xbv_version.g.h" Lines="#pragma once;#define XBV_VERSION_STRING &quot;$(XbvVersion)&quot;" Overwrite="true" WriteOnlyWhenDifferent="true" />
     <Message Importance="high" Text="XBVault package version $(XbvVersion)" />
+  </Target>
+
+  <!-- Keep at most the 3 newest generated packages under out\AppPackages even when packaging from Visual Studio. -->
+  <Target Name="XbvPruneOldPackages" AfterTargets="Build" Condition="'$(GenerateAppxPackageOnBuild)' == 'true'">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(RepoRoot)scripts\prune-packages.ps1&quot; -Keep 3 -CurrentVersion &quot;$(XbvVersion)&quot;" IgnoreExitCode="true" />
   </Target>
 </Project>

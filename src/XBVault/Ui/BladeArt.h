@@ -23,18 +23,20 @@ struct Palette {
     ImU32 color, light, mid, dark, ink;
 };
 
-inline constexpr float kRail = 90.0f;     // --rail: min(4.8vw, 90px) at 1920 px
-inline constexpr float kOverflow = 17.0f;  // svg width: calc(100% + 17px)
+inline constexpr float kRail = 76.0f;      // sleek modern curved ribbon width
+inline constexpr float kOverflow = 34.0f;  // smooth convex bow depth at mid-height
 
-// Draws one blade into the rail [slotX, slotX + kRail] x [y0, y1].
-//   mirrored  right-hand stack (svg scaleX(-1))
-//   tint      palette of the active blade, or nullptr for the silver inactive look
-void Draw(ImDrawList* dl, float slotX, float y0, float y1, bool mirrored, const Palette* tint, ImFont* font,
-          float fontSize, const char* label);
+// Draws one modern curved blade ribbon in [slotX, slotX + kRail] x [y0, y1].
+//   mirrored  right-hand stack (curves left toward page center)
+//   pal       each blade always wears its own color (active is brighter/crisper)
+//   active    true for the currently open blade
+void Draw(ImDrawList* dl, float slotX, float y0, float y1, bool mirrored, const Palette& pal, bool active,
+          ImFont* font, float fontSize, const char* label);
 
-// Active page background: radial light pool + 110deg linear gradient, with the
-// reference's inset side shadows.
-void Page(ImDrawList* dl, const draw::Rect& r, const Palette& p);
+// Active page background: animated ambient light pools, flowing silk ribbons,
+// faint orbital arcs, drifting bokeh motes, and inset side shadows.
+// When `animated` is false, draws a clean static gradient + light pool.
+void Page(ImDrawList* dl, const draw::Rect& r, const Palette& p, double time = 0.0, bool animated = true);
 
 // Full-width bars in the reference's header/footer style, tinted with the palette.
 void TopBar(ImDrawList* dl, const draw::Rect& r, const Palette& p);

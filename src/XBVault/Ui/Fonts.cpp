@@ -18,6 +18,8 @@ Fonts LoadFonts(const std::string& dir, float baseSize) {
     Fonts f;
     f.body = load("Barlow-Medium.ttf");  // first font = ImGui default for stock widgets
     f.bodyBold = load("Barlow-SemiBold.ttf");
+    f.condensed = load("BarlowCondensed-Medium.ttf");
+    f.condensedBold = load("BarlowCondensed-SemiBold.ttf");
     f.display = load("Oxanium-Regular.ttf");
     f.displayBold = load("Oxanium-Bold.ttf");
     f.mono = load("ShareTechMono-Regular.ttf");

@@ -62,6 +62,9 @@ struct CatalogItem {
 
     // "owner/repo" derived from sourceCodeUrl / releaseNotesUrl (empty if not GitHub).
     std::string GitHubRepo() const;
+    // Friendly author/porter credit for Browse cards (e.g. "by DanP142, Cemu Team"),
+    // falling back to the GitHub owner when contributors[] is empty.
+    std::string AuthorSummary() const;
 };
 
 struct Catalog {
