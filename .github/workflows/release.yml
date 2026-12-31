@@ -49,6 +49,24 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/check.ps1
 
+  test:
+    name: Unit tests & coverage (>= 80%)
+    runs-on: windows-2025
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run unit tests and enforce 80% line coverage
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/test.ps1 -MinCoverage 80
+
+      - name: Upload Cobertura coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: XBVaultTests-coverage
+          path: out/coverage/cobertura.xml
+
   build:
     name: Build UWP package (x64)
     runs-on: windows-2025
@@ -176,7 +194,7 @@ jobs:
   publish:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release)
-    needs: [check, build]
+    needs: [check, test, build]
     runs-on: windows-2025
     permissions:
       contents: write
@@ -217,6 +235,7 @@ jobs:
             }
           }
           "skip=false" >> $env:GITHUB_OUTPUT
+          exit 0
 
       - name: Prepare release notes
         if: steps.existing.outputs.skip != 'true'

@@ -9,6 +9,8 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "UiPreview", "tools\ui-previ
 		{7F1B8728-9924-4421-AB32-A30A4643F675} = {7F1B8728-9924-4421-AB32-A30A4643F675}
 	EndProjectSection
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "XBVaultTests", "tests\XBVaultTests.vcxproj", "{8E64C4F1-3A5B-4B9E-9D1C-41F5E7A82C10}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -25,6 +27,10 @@ Global
 		{55B6DE6B-6088-4A43-AA6C-E1E498DE7A5E}.Debug|x64.Build.0 = Debug|x64
 		{55B6DE6B-6088-4A43-AA6C-E1E498DE7A5E}.Release|x64.ActiveCfg = Release|x64
 		{55B6DE6B-6088-4A43-AA6C-E1E498DE7A5E}.Release|x64.Build.0 = Release|x64
+		{8E64C4F1-3A5B-4B9E-9D1C-41F5E7A82C10}.Debug|x64.ActiveCfg = Debug|x64
+		{8E64C4F1-3A5B-4B9E-9D1C-41F5E7A82C10}.Debug|x64.Build.0 = Debug|x64
+		{8E64C4F1-3A5B-4B9E-9D1C-41F5E7A82C10}.Release|x64.ActiveCfg = Release|x64
+		{8E64C4F1-3A5B-4B9E-9D1C-41F5E7A82C10}.Release|x64.Build.0 = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

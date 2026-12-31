@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Desktop (Win32 console) unit test suite for XB Homebrew Vault.
+  Compiles all pure Core/* modules plus testable Ui/* and Platform/* modules
+  with full debug symbols for native code coverage collection.
+-->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{8E64C4F1-3A5B-4B9E-9D1C-41F5E7A82C10}</ProjectGuid>
+    <ProjectName>XBVaultTests</ProjectName>
+    <RootNamespace>XBVaultTests</RootNamespace>
+    <WindowsTargetPlatformVersion Condition="'$(WindowsTargetPlatformVersion)' == ''">10.0.26100.0</WindowsTargetPlatformVersion>
+    <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\'))</RepoRoot>
+    <AppSrc>$(RepoRoot)src\XBVault\</AppSrc>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset Condition="'$(PlatformToolset)' == ''">v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)' == 'Debug'">true</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(RepoRoot)out\tests\$(Configuration)\</OutDir>
+    <IntDir>$(RepoRoot)out\tests\obj\$(Configuration)\</IntDir>
+    <TargetName>XBVaultTests</TargetName>
+    <LinkIncremental>false</LinkIncremental>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>_CONSOLE;UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;IMGUI_DISABLE_OBSOLETE_FUNCTIONS;XBV_UI_PREVIEW;XBV_REPO_ROOT_W=L"$(RepoRoot.Replace('\', '\\'))";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(Configuration)' == 'Release'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(MSBuildThisFileDirectory);$(AppSrc);$(RepoRoot)third_party;$(RepoRoot)third_party\imgui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 /bigobj /Zc:__cplusplus %(AdditionalOptions)</AdditionalOptions>
+      <WarningLevel>Level3</WarningLevel>
+      <PrecompiledHeader>Use</PrecompiledHeader>
+      <PrecompiledHeaderFile>pch.h</PrecompiledHeaderFile>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <Optimization Condition="'$(Configuration)' == 'Debug'">Disabled</Optimization>
+      <Optimization Condition="'$(Configuration)' == 'Release'">MaxSpeed</Optimization>
+      <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>windowsapp.lib;ole32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <SubSystem>Console</SubSystem>
+      <StackReserveSize>8388608</StackReserveSize>
+      <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
+      <Profile>true</Profile>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="TestRunner.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(AppSrc)pch.cpp"><PrecompiledHeader>Create</PrecompiledHeader></ClCompile>
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="test_version.cpp" />
+    <ClCompile Include="test_package_identity.cpp" />
+    <ClCompile Include="test_asset_classifier.cpp" />
+    <ClCompile Include="test_catalog.cpp" />
+    <ClCompile Include="test_overrides.cpp" />
+    <ClCompile Include="test_installed.cpp" />
+    <ClCompile Include="test_qrcode.cpp" />
+    <ClCompile Include="test_settings.cpp" />
+    <ClCompile Include="test_anim.cpp" />
+    <ClCompile Include="test_strings.cpp" />
+    <ClCompile Include="test_zip.cpp" />
+    <ClCompile Include="test_paths_log.cpp" />
+    <!-- Modules under test -->
+    <ClCompile Include="$(AppSrc)Core\Version.cpp" />
+    <ClCompile Include="$(AppSrc)Core\PackageIdentity.cpp" />
+    <ClCompile Include="$(AppSrc)Core\AssetClassifier.cpp" />
+    <ClCompile Include="$(AppSrc)Core\Catalog.cpp" />
+    <ClCompile Include="$(AppSrc)Core\Overrides.cpp" />
+    <ClCompile Include="$(AppSrc)Core\Installed.cpp" />
+    <ClCompile Include="$(AppSrc)Core\QrCode.cpp" />
+    <ClCompile Include="$(AppSrc)Core\Settings.cpp" />
+    <ClCompile Include="$(AppSrc)Ui\Anim.cpp" />
+    <ClCompile Include="$(AppSrc)Ui\Strings.cpp" />
+    <ClCompile Include="$(AppSrc)Platform\Log.cpp" />
+    <ClCompile Include="$(AppSrc)Platform\Paths.cpp" />
+    <ClCompile Include="$(AppSrc)Platform\Zip.cpp" />
+    <!-- Vendored libraries needed by modules under test -->
+    <ClCompile Include="..\third_party\imgui\imgui.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><WarningLevel>TurnOffAllWarnings</WarningLevel></ClCompile>
+    <ClCompile Include="..\third_party\imgui\imgui_draw.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><WarningLevel>TurnOffAllWarnings</WarningLevel></ClCompile>
+    <ClCompile Include="..\third_party\imgui\imgui_tables.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><WarningLevel>TurnOffAllWarnings</WarningLevel></ClCompile>
+    <ClCompile Include="..\third_party\imgui\imgui_widgets.cpp"><PrecompiledHeader>NotUsing</PrecompiledHeader><WarningLevel>TurnOffAllWarnings</WarningLevel></ClCompile>
+    <ClCompile Include="..\third_party\miniz\miniz.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs><WarningLevel>TurnOffAllWarnings</WarningLevel><PreprocessorDefinitions>MINIZ_NO_TIME;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="..\third_party\miniz\miniz_tdef.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs><WarningLevel>TurnOffAllWarnings</WarningLevel><PreprocessorDefinitions>MINIZ_NO_TIME;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="..\third_party\miniz\miniz_tinfl.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs><WarningLevel>TurnOffAllWarnings</WarningLevel><PreprocessorDefinitions>MINIZ_NO_TIME;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="..\third_party\miniz\miniz_zip.c"><PrecompiledHeader>NotUsing</PrecompiledHeader><CompileAs>CompileAsC</CompileAs><WarningLevel>TurnOffAllWarnings</WarningLevel><PreprocessorDefinitions>MINIZ_NO_TIME;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
