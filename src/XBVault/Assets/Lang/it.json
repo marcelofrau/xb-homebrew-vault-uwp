@@ -269,6 +269,9 @@
     "confirm_reinstall_clean": "Premi di nuovo A per confermare (rimuove la versione precedente)",
     "job_removing_existing": "Rimozione versione precedente...",
     "diag_conflict_reinstall_hint": "Già installato con un pacchetto o editore diverso — premi A per disinstallare e reinstallare.",
-    "diag_downgrade_reinstall_hint": "È già installata una versione più recente — premi A per rimuoverla e installare questa."
+    "diag_downgrade_reinstall_hint": "È già installata una versione più recente — premi A per rimuoverla e installare questa.",
+    "pc_only_message": "Questa app è solo per PC e non può essere installata su Xbox.",
+    "pc_only_badge": "SOLO PC",
+    "open_project": "Link del progetto"
   }
 }

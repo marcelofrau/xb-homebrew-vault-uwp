@@ -269,6 +269,9 @@
     "confirm_reinstall_clean": "Pulsa A de nuevo para confirmar (quita la versión anterior primero)",
     "job_removing_existing": "Eliminando versión anterior...",
     "diag_conflict_reinstall_hint": "Ya está instalado con un paquete o publicador diferente — pulsa A para desinstalar y reinstalar.",
-    "diag_downgrade_reinstall_hint": "Ya hay una versión más reciente instalada — pulsa A para desinstalarla e instalar esta versión."
+    "diag_downgrade_reinstall_hint": "Ya hay una versión más reciente instalada — pulsa A para desinstalarla e instalar esta versión.",
+    "pc_only_message": "Esta aplicación es solo para PC y no se puede instalar en Xbox.",
+    "pc_only_badge": "SOLO PC",
+    "open_project": "Enlace del proyecto"
   }
 }

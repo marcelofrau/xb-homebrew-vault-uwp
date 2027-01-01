@@ -269,6 +269,9 @@
     "confirm_reinstall_clean": "Appuyez encore sur A pour confirmer (supprime l'ancienne version)",
     "job_removing_existing": "Suppression de la version existante...",
     "diag_conflict_reinstall_hint": "Déjà installé avec un autre paquet ou éditeur — appuyez sur A pour désinstaller et réinstaller.",
-    "diag_downgrade_reinstall_hint": "Une version plus récente est déjà installée — appuyez sur A pour la supprimer et installer celle-ci."
+    "diag_downgrade_reinstall_hint": "Une version plus récente est déjà installée — appuyez sur A pour la supprimer et installer celle-ci.",
+    "pc_only_message": "Cette application est réservée au PC et ne peut pas être installée sur Xbox.",
+    "pc_only_badge": "PC UNIQUEMENT",
+    "open_project": "Lien du projet"
   }
 }
